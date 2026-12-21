@@ -11,9 +11,9 @@ that same graph.
 | `unused-enum-member` | No production file reads the member of an exported enum (`Color.Blue`), not even its own file. Reading the whole enum (`Object.values(Color)`, `Color[key]`, passing it along) uses every member. Also marks `(only tests use it)`. |
 | `unused-class-member` | A public method of an exported class (`Cart.legacyTotal`) that no production file calls. Without types, the analysis is conservative: any read of a property with the same name, on any object (`cache.clear()`), counts as a use. Left out: methods of a class that extends or implements another (they may be called through what they override), decorated ones, private and protected ones, the `constructor`, conventionally named ones (`toString`, `toJSON`, `then`...), those of an unused class (already reported as a whole) or of an entry, and all of those in a published package: there, a class the code reaches may reach whoever installs the package. Also marks `(only tests use it)`. |
 | `namespace-export` | Off by default: turn it on with `rules` or `--include namespace-export`. An export that no file names and that is alive only because its module is used as a whole through a namespace (`import * as ns` passed along, `Object.keys(ns)`, `ns[key]`), like Knip's `nsExports` and `nsTypes`. It may really be alive (a table read by key), so it is not reported unless asked, and `sugomi dead fix` leaves it alone. |
-| `duplicate-export` | Two or more ESM exports of a file are the same binding (`export { format, format as formatDate }`): whoever imports picks one name, and the others are interface for nothing. `default` together with a name (`export default a; export { a }`) does not count, nor do the exports of an entry (the `GET` and `POST` of a route, a compatibility alias in a library) or of a CommonJS object, which is usually a table. A `prunr-ignore-next-line` before one of the names keeps the alias. |
+| `duplicate-export` | Two or more ESM exports of a file are the same binding (`export { format, format as formatDate }`): whoever imports picks one name, and the others are interface for nothing. `default` together with a name (`export default a; export { a }`) does not count, nor do the exports of an entry (the `GET` and `POST` of a route, a compatibility alias in a library) or of a CommonJS object, which is usually a table. A `sugomi-ignore-next-line` before one of the names keeps the alias. |
 | `unused-import` | A `require` or `import` declares a binding the file never uses (`const x = require("./x")`, a destructured property, `import { a } from "./x"`). A bare `require("./x");` or `import "./x";`, for its side effect, does not count. |
-| `unused-ignore` | A `prunr-ignore-next-line` or `prunr-ignore-file` comment prevents no finding. See [Ignoring in code](ignore.md). |
+| `unused-ignore` | A `sugomi-ignore-next-line` or `sugomi-ignore-file` comment prevents no finding. See [Ignoring in code](ignore.md). |
 | `unused-dependency` | The package is in `dependencies` or `devDependencies`, but no file imports it, no `package.json` script runs it and no used package requires it as a `peerDependencies` entry. |
 | `misplaced-dependency` | The package is in `dependencies`, but only the tests import it: it belongs in `devDependencies`. |
 | `missing-dependency` | The file imports a package that no `package.json` above it declares: the package's, the root's, or a nested one with its own dependencies (a test harness in `tests/smoke/package.json`), the way Node looks in each folder above the file. Node built-in modules (`fs`, `node:fs`) and Bun's (`bun`, `bun:test`), specifiers with a scheme (`data:...`, `virtual:...`) and packages the repository versions in `node_modules` (a helper in `test/node_modules/`) do not count. |
@@ -28,11 +28,11 @@ The files in a fixtures folder inside a test folder (`test/fixtures/`, `__tests_
 `test/samples/`) are data the tests read: what they import counts as a use, but nothing in them
 is reported.
 
-Each kind of finding has a severity the `rules` of `prunr.json` change (`error`, `warn` or
+Each kind of finding has a severity the `dead.rules` of `sugomi.json` change (`error`, `warn` or
 `off`), and `ignore` leaves out the findings of generated files ([Configuration](configuration.md)).
 To check while you edit, `sugomi dead --watch` looks at the project's files every 300 ms and
-prints a new report after each change (an invalid `prunr.json` mid-edit is reported as an error
-and the watch goes on; it ends when `prunr.json` is gone). In an editor, the
+prints a new report after each change (an invalid `sugomi.json` mid-edit is reported as an error
+and the watch goes on; it ends when `sugomi.json` is gone). In an editor, the
 [language server](editors.md) does the same each time you save.
 
 For a single run, `sugomi dead --include unused-file,unused-export` reports only those kinds and

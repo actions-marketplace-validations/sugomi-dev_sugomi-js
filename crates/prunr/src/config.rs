@@ -1,4 +1,5 @@
-//! `prunr.json`: the project's configuration file.
+//! `sugomi.json`: the project's configuration file, whose `dead` section configures
+//! `sugomi dead`.
 //!
 //! An option only exists here once a feature needs it.
 
@@ -7,19 +8,26 @@ use std::path::{Path, PathBuf};
 use schemars::JsonSchema;
 use serde::Deserialize;
 
-pub const FILE_NAME: &str = "prunr.json";
+pub const FILE_NAME: &str = "sugomi.json";
 
-/// Where the JSON Schema of `prunr.json` is published.
+/// Where the JSON Schema of `sugomi.json` is published.
 pub const SCHEMA_URL: &str = "https://unpkg.com/sugomi/schema.json";
 
-/// The configuration of prunr, the dead code detector.
+/// The configuration of sugomi: a section for each command that has one.
 #[derive(Debug, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-#[schemars(title = "prunr.json")]
-pub struct Config {
+#[schemars(title = "sugomi.json")]
+struct File {
     /// The JSON Schema of this file, for editors.
     #[serde(rename = "$schema", default)]
-    pub schema: Option<String>,
+    _schema: Option<String>,
+    dead: Config,
+}
+
+/// The configuration of `sugomi dead`, the dead code detector.
+#[derive(Debug, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
     pub entries: Entries,
     #[serde(default)]
     pub dependencies: Dependencies,
@@ -92,7 +100,7 @@ pub struct WorkspaceEntries {
     pub test: Vec<String>,
 }
 
-/// What `prunr.json` says about each plugin, by name.
+/// What `sugomi.json` says about each plugin, by name.
 pub type Plugins = std::collections::BTreeMap<String, Plugin>;
 
 /// A plugin turned off or on, or on with options.
@@ -165,9 +173,9 @@ pub struct Exports {
     pub report_used_in_file: bool,
 }
 
-/// The JSON Schema of `prunr.json`.
+/// The JSON Schema of `sugomi.json`.
 pub fn json_schema() -> String {
-    let schema = schemars::schema_for!(Config);
+    let schema = schemars::schema_for!(File);
     serde_json::to_string_pretty(&schema).expect("the schema serializes") + "\n"
 }
 
@@ -227,7 +235,7 @@ impl Config {
         self.patterns(&self.test_support, |w| &w.test_support)
     }
 
-    /// Reads and validates `prunr.json` at `root`.
+    /// Reads and validates the `dead` section of `sugomi.json` at `root`.
     pub fn load(root: &Path) -> Result<Self, ConfigError> {
         let path = root.join(FILE_NAME);
         if !path.exists() {
@@ -235,8 +243,9 @@ impl Config {
         }
         let text =
             std::fs::read_to_string(&path).map_err(|e| ConfigError::Invalid(e.to_string()))?;
-        let config: Self =
+        let file: File =
             serde_json::from_str(&text).map_err(|e| ConfigError::Invalid(e.to_string()))?;
+        let config = file.dead;
         let known: Vec<&str> = crate::plugins::PLUGINS.iter().map(|p| p.name()).collect();
         if let Some(name) = config
             .plugins
@@ -262,9 +271,15 @@ impl Config {
 mod tests {
     use super::*;
 
-    fn project(config: &str) -> tempfile::TempDir {
+    /// A project whose `sugomi.json` has `dead` as its dead code section.
+    fn project(dead: &str) -> tempfile::TempDir {
+        file(&format!(r#"{{ "dead": {dead} }}"#))
+    }
+
+    /// A project whose `sugomi.json` is `text`.
+    fn file(text: &str) -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join(FILE_NAME), config).unwrap();
+        std::fs::write(dir.path().join("sugomi.json"), text).unwrap();
         dir
     }
 
@@ -319,7 +334,7 @@ mod tests {
         let dir = project(r#"{ "entries": { "production": [] }, "plugins": { "jets": false } }"#);
         assert_eq!(
             Config::load(dir.path()).unwrap_err().to_string(),
-            "invalid prunr.json: unknown plugin `jets`"
+            "invalid sugomi.json: unknown plugin `jets`"
         );
     }
 
@@ -356,7 +371,7 @@ mod tests {
             project(r#"{ "entries": { "production": [] }, "rules": { "unused-files": "off" } }"#);
         assert_eq!(
             Config::load(dir.path()).unwrap_err().to_string(),
-            "invalid prunr.json: unknown kind of finding `unused-files`"
+            "invalid sugomi.json: unknown kind of finding `unused-files`"
         );
         let dir = project(
             r#"{ "entries": { "production": [] }, "rules": { "unused-file": "warning" } }"#,
@@ -420,10 +435,28 @@ mod tests {
 
     #[test]
     fn the_schema_key_is_accepted() {
-        let dir = project(
-            r#"{ "$schema": "https://unpkg.com/sugomi/schema.json", "entries": { "production": [] } }"#,
+        let dir = file(
+            r#"{ "$schema": "https://unpkg.com/sugomi/schema.json", "dead": { "entries": { "production": [] } } }"#,
         );
         assert!(Config::load(dir.path()).is_ok());
+    }
+
+    #[test]
+    fn the_dead_code_config_is_under_dead() {
+        let dir = file(r#"{ "entries": { "production": [] } }"#);
+        let error = Config::load(dir.path()).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("unknown field `entries`, expected `$schema` or `dead`"),
+            "{error}"
+        );
+        let dir = file("{}");
+        let error = Config::load(dir.path()).unwrap_err();
+        assert!(
+            error.to_string().contains("missing field `dead`"),
+            "{error}"
+        );
     }
 
     #[test]
@@ -440,7 +473,7 @@ mod tests {
     fn the_schema_rejects_unknown_keys() {
         let schema: serde_json::Value = serde_json::from_str(&json_schema()).unwrap();
         assert_eq!(schema["additionalProperties"], false);
-        assert_eq!(schema["required"], serde_json::json!(["entries"]));
+        assert_eq!(schema["required"], serde_json::json!(["dead"]));
     }
 
     #[test]
@@ -464,7 +497,7 @@ mod tests {
     fn a_missing_file_is_an_error() {
         let dir = tempfile::tempdir().unwrap();
         let error = Config::load(dir.path()).unwrap_err();
-        assert_eq!(error, ConfigError::Missing(dir.path().join(FILE_NAME)));
+        assert_eq!(error, ConfigError::Missing(dir.path().join("sugomi.json")));
         assert_eq!(
             error.to_string(),
             format!(
@@ -480,7 +513,7 @@ mod tests {
         let error = Config::load(dir.path()).unwrap_err();
         assert!(matches!(error, ConfigError::Invalid(_)), "{error:?}");
         assert!(
-            error.to_string().starts_with("invalid prunr.json: "),
+            error.to_string().starts_with("invalid sugomi.json: "),
             "{error}"
         );
     }
@@ -511,7 +544,7 @@ mod tests {
         std::fs::create_dir(dir.path().join(FILE_NAME)).unwrap();
         let error = Config::load(dir.path()).unwrap_err();
         assert!(
-            error.to_string().starts_with("invalid prunr.json: "),
+            error.to_string().starts_with("invalid sugomi.json: "),
             "{error}"
         );
     }

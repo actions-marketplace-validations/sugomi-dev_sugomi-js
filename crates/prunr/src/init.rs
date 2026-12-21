@@ -1,4 +1,4 @@
-//! `prunr init`: a first `prunr.json`, guessed from `package.json` and translated from a Knip
+//! `prunr init`: a first `sugomi.json`, guessed from `package.json` and translated from a Knip
 //! config when there is one. From then on the file is edited by hand; nothing is guessed when
 //! the check runs.
 
@@ -227,7 +227,7 @@ pub struct Created {
     pub left_out: Vec<String>,
 }
 
-/// Writes `prunr.json` at `root` and returns what it wrote.
+/// Writes `sugomi.json` at `root` and returns what it wrote.
 pub fn init(root: &Path) -> Result<Created, String> {
     if root.join(FILE_NAME).exists() {
         return Err(format!("{FILE_NAME} already exists"));
@@ -261,7 +261,7 @@ pub fn init(root: &Path) -> Result<Created, String> {
     production.extend(knip.production);
     if production.is_empty() && project.production_files.is_empty() {
         return Err(format!(
-            "no entry found: create {FILE_NAME} with entries.production by hand"
+            "no entry found: create {FILE_NAME} with dead.entries.production by hand"
         ));
     }
     // Jest and Vitest find their own test files.
@@ -277,7 +277,7 @@ pub fn init(root: &Path) -> Result<Created, String> {
     if !test.is_empty() {
         entries["test"] = serde_json::json!(test);
     }
-    let mut config = serde_json::json!({ "$schema": SCHEMA_URL, "entries": entries });
+    let mut config = serde_json::json!({ "entries": entries });
     if !knip.ignore.is_empty() {
         config["dependencies"] = serde_json::json!({ "ignore": knip.ignore });
     }
@@ -290,7 +290,8 @@ pub fn init(root: &Path) -> Result<Created, String> {
     if !knip.rules.is_empty() {
         config["rules"] = serde_json::Value::Object(knip.rules);
     }
-    let contents = serde_json::to_string_pretty(&config).expect("the config serializes") + "\n";
+    let file = serde_json::json!({ "$schema": SCHEMA_URL, "dead": config });
+    let contents = serde_json::to_string_pretty(&file).expect("the config serializes") + "\n";
     std::fs::write(root.join(FILE_NAME), &contents).map_err(|e| e.to_string())?;
     Ok(Created {
         contents,
@@ -313,9 +314,19 @@ mod tests {
         dir
     }
 
+    /// The `sugomi.json` written, which holds only its `$schema` and the `dead` section: the
+    /// section, with the `$schema` beside its keys.
     fn written(dir: &tempfile::TempDir) -> serde_json::Value {
-        let text = std::fs::read_to_string(dir.path().join("prunr.json")).unwrap();
-        serde_json::from_str(&text).unwrap()
+        let text = std::fs::read_to_string(dir.path().join("sugomi.json")).unwrap();
+        let file: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let keys: Vec<&String> = file.as_object().unwrap().keys().collect();
+        assert_eq!(keys, ["$schema", "dead"], "{text}");
+        let mut section = file["dead"].clone();
+        section
+            .as_object_mut()
+            .unwrap()
+            .insert("$schema".into(), file["$schema"].clone());
+        section
     }
 
     #[test]
@@ -343,8 +354,8 @@ mod tests {
         let created = init(dir.path()).unwrap();
         assert_eq!(created.from, None);
         assert_eq!(
-            serde_json::from_str::<serde_json::Value>(&created.contents).unwrap(),
-            written(&dir)
+            created.contents,
+            std::fs::read_to_string(dir.path().join("sugomi.json")).unwrap()
         );
         assert_eq!(
             written(&dir),
@@ -565,10 +576,10 @@ mod tests {
 
     #[test]
     fn it_does_not_overwrite_an_existing_config() {
-        let dir = project(&[("index.js", ""), ("prunr.json", "{}")]);
-        assert_eq!(init(dir.path()), Err("prunr.json already exists".into()));
+        let dir = project(&[("index.js", ""), ("sugomi.json", "{}")]);
+        assert_eq!(init(dir.path()), Err("sugomi.json already exists".into()));
         assert_eq!(
-            std::fs::read_to_string(dir.path().join("prunr.json")).unwrap(),
+            std::fs::read_to_string(dir.path().join("sugomi.json")).unwrap(),
             "{}"
         );
     }
@@ -578,9 +589,9 @@ mod tests {
         let dir = project(&[("package.json", r#"{ "main": "dist/gone.js" }"#)]);
         assert_eq!(
             init(dir.path()),
-            Err("no entry found: create prunr.json with entries.production by hand".into())
+            Err("no entry found: create sugomi.json with dead.entries.production by hand".into())
         );
-        assert!(!dir.path().join("prunr.json").exists());
+        assert!(!dir.path().join("sugomi.json").exists());
     }
 
     #[test]

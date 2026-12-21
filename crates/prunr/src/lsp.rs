@@ -1,6 +1,6 @@
 //! `prunr lsp`: a language server over stdio, for editors. It runs the check when the editor
 //! opens or saves a file and publishes each finding as a diagnostic at its file and line, under
-//! the same `prunr.json` as `prunr check` (rules, ignored files and baseline included). On a
+//! the same `sugomi.json` as `prunr check` (rules, ignored files and baseline included). On a
 //! finding's line, it offers to fix it as `prunr fix` would, or to ignore it with a comment, and
 //! the hover says why it is reported (`prunr why`).
 
@@ -174,8 +174,8 @@ impl Server<'_> {
             }));
         }
         let comment = match finding {
-            Finding::UnusedExport { .. } | Finding::UnusedType { .. } => "prunr-ignore-next-line",
-            Finding::UnusedFile { .. } => "prunr-ignore-file",
+            Finding::UnusedExport { .. } | Finding::UnusedType { .. } => "sugomi-ignore-next-line",
+            Finding::UnusedFile { .. } => "sugomi-ignore-file",
             _ => return actions,
         };
         let path = self.root.join(file);
@@ -491,8 +491,8 @@ mod tests {
                 "{\n  \"dependencies\": {\n    \"left-pad\": \"1\"\n  }\n}\n",
             ),
             (
-                "prunr.json",
-                r#"{ "entries": { "production": ["index.js"] }, "rules": { "unused-dependency": "warn" } }"#,
+                "sugomi.json",
+                r#"{ "dead": { "entries": { "production": ["index.js"] }, "rules": { "unused-dependency": "warn" } } }"#,
             ),
             ("index.js", "console.log(require(\"./a\").used);\n"),
             ("a.js", "exports.used = 1;\n\nexports.unused = 2;\n"),
@@ -576,8 +576,8 @@ mod tests {
                 "{\n  \"dependencies\": { \"left-pad\": \"1\" }\n}\n",
             ),
             (
-                "prunr.json",
-                r#"{ "entries": { "production": ["index.js"], "test": ["test.js"] } }"#,
+                "sugomi.json",
+                r#"{ "dead": { "entries": { "production": ["index.js"], "test": ["test.js"] } } }"#,
             ),
             (
                 "index.js",
@@ -622,13 +622,13 @@ mod tests {
                     }] }
                 },
                 {
-                    "title": "Ignore with prunr-ignore-next-line",
+                    "title": "Ignore with sugomi-ignore-next-line",
                     "kind": "quickfix",
                     "edit": { "documentChanges": [{
                         "textDocument": { "uri": a, "version": null },
                         "edits": [{
                             "range": range(1),
-                            "newText": "  // prunr-ignore-next-line\n"
+                            "newText": "  // sugomi-ignore-next-line\n"
                         }]
                     }] }
                 }
@@ -637,11 +637,11 @@ mod tests {
         assert_eq!(
             actions(3, "a.js", 2),
             json!([{
-                "title": "Ignore with prunr-ignore-next-line",
+                "title": "Ignore with sugomi-ignore-next-line",
                 "kind": "quickfix",
                 "edit": { "documentChanges": [{
                     "textDocument": { "uri": a, "version": null },
-                    "edits": [{ "range": range(2), "newText": "// prunr-ignore-next-line\n" }]
+                    "edits": [{ "range": range(2), "newText": "// sugomi-ignore-next-line\n" }]
                 }] }
             }]),
             "what only tests use has no fix: removing it breaks them"
@@ -656,11 +656,11 @@ mod tests {
                     "edit": { "documentChanges": [{ "kind": "delete", "uri": dead }] }
                 },
                 {
-                    "title": "Ignore with prunr-ignore-file",
+                    "title": "Ignore with sugomi-ignore-file",
                     "kind": "quickfix",
                     "edit": { "documentChanges": [{
                         "textDocument": { "uri": dead, "version": null },
-                        "edits": [{ "range": range(0), "newText": "// prunr-ignore-file\n" }]
+                        "edits": [{ "range": range(0), "newText": "// sugomi-ignore-file\n" }]
                     }] }
                 }
             ])
@@ -699,8 +699,8 @@ mod tests {
         let dir = project(&[
             ("package.json", "{}"),
             (
-                "prunr.json",
-                r#"{ "entries": { "production": ["index.js"] } }"#,
+                "sugomi.json",
+                r#"{ "dead": { "entries": { "production": ["index.js"] } } }"#,
             ),
             ("index.js", ""),
             ("dead.js", ""),
@@ -710,7 +710,7 @@ mod tests {
         let diagnostics = published(&client, &root, 1);
         assert_eq!(diagnostics[0].0, "dead.js");
         assert_eq!(diagnostics[0].1[0]["range"]["start"]["line"], 0);
-        std::fs::write(root.join("prunr.json"), "{").unwrap();
+        std::fs::write(root.join("sugomi.json"), "{").unwrap();
         notify(&client, "textDocument/didSave", json!({}));
         let message = next(&client);
         assert_eq!(message["method"], "window/showMessage");
@@ -719,7 +719,7 @@ mod tests {
             message["params"]["message"]
                 .as_str()
                 .unwrap()
-                .starts_with("prunr: invalid prunr.json"),
+                .starts_with("prunr: invalid sugomi.json"),
             "{message:?}"
         );
         let params =
@@ -741,7 +741,10 @@ mod tests {
     fn the_project_is_the_root_uri_else_the_first_workspace_folder_else_the_cwd() {
         let dir = project(&[
             ("package.json", "{}"),
-            ("prunr.json", r#"{ "entries": { "production": [] } }"#),
+            (
+                "sugomi.json",
+                r#"{ "dead": { "entries": { "production": [] } } }"#,
+            ),
             ("a b.js", ""),
         ]);
         let root = sugomi_core::resolve::canonical(dir.path());
@@ -759,7 +762,10 @@ mod tests {
         assert!(serve(&server, Path::new("/")).is_err());
         let dir = project(&[
             ("package.json", "{}"),
-            ("prunr.json", r#"{ "entries": { "production": [] } }"#),
+            (
+                "sugomi.json",
+                r#"{ "dead": { "entries": { "production": [] } } }"#,
+            ),
         ]);
         let (client, handle) = start(dir.path(), json!({}));
         drop(client);
