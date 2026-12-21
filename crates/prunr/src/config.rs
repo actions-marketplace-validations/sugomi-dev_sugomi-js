@@ -10,7 +10,7 @@ use serde::Deserialize;
 pub const FILE_NAME: &str = "prunr.json";
 
 /// Where the JSON Schema of `prunr.json` is published.
-pub const SCHEMA_URL: &str = "https://unpkg.com/@prunr/prunr/schema.json";
+pub const SCHEMA_URL: &str = "https://unpkg.com/sugomi/schema.json";
 
 /// The configuration of prunr, the dead code detector.
 #[derive(Debug, PartialEq, Eq, Deserialize, JsonSchema)]
@@ -181,7 +181,11 @@ impl std::fmt::Display for ConfigError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Missing(path) => {
-                write!(f, "{} not found (`prunr init` creates one)", path.display())
+                write!(
+                    f,
+                    "{} not found (`sugomi dead init` creates one)",
+                    path.display()
+                )
             }
             Self::Invalid(reason) => write!(f, "invalid {FILE_NAME}: {reason}"),
         }
@@ -417,7 +421,7 @@ mod tests {
     #[test]
     fn the_schema_key_is_accepted() {
         let dir = project(
-            r#"{ "$schema": "https://unpkg.com/@prunr/prunr/schema.json", "entries": { "production": [] } }"#,
+            r#"{ "$schema": "https://unpkg.com/sugomi/schema.json", "entries": { "production": [] } }"#,
         );
         assert!(Config::load(dir.path()).is_ok());
     }
@@ -464,7 +468,7 @@ mod tests {
         assert_eq!(
             error.to_string(),
             format!(
-                "{} not found (`prunr init` creates one)",
+                "{} not found (`sugomi dead init` creates one)",
                 dir.path().join(FILE_NAME).display()
             )
         );
