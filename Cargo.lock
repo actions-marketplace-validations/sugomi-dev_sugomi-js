@@ -1215,12 +1215,14 @@ name = "sugomi"
 version = "0.12.0"
 dependencies = [
  "conventions",
+ "dunce",
  "envdrift",
  "layers",
  "modmap",
  "prunr",
  "regex",
  "schemars",
+ "serde",
  "serde_json",
  "sugomi-core",
  "tempfile",

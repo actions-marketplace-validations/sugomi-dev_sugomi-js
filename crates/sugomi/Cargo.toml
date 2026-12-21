@@ -9,12 +9,14 @@ publish = false
 
 [dependencies]
 conventions = { path = "../conventions" }
+dunce.workspace = true
 envdrift = { path = "../envdrift" }
 layers = { path = "../layers" }
 modmap = { path = "../modmap" }
 prunr = { path = "../prunr" }
 regex.workspace = true
 schemars.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 sugomi-core.workspace = true
 

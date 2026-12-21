@@ -16,6 +16,13 @@ and TypeScript do: `tsconfig` `paths`, `package.json` `imports` and `exports`, `
 | ---------- | -------------------------------------------------------------------------------- |
 | `dead`     | the files, exports, types and dependencies nothing uses ([prunr](../../README.md)) |
 | `affected` | the files and tests a change reaches through the imports                         |
+| `check`    | every rule of `layers` and `conventions`, over the project or one file (`--file`, `--stdin`) |
+| `describe` | the rules that apply to a path, which need not exist yet, and what each asks of it |
+| `scaffold` | the shape a new file at a path must have: its exports, its spec, its calls      |
+| `agent-guide` | every rule as a short Markdown digest for `AGENTS.md` or `CLAUDE.md` (`--json`) |
+| `baseline` | accepts the findings of now in `sugomi.baseline.json`, so that the checks fail only on what is new |
+| `init`     | `--from archwarden`: `sugomi.json` (and the baseline) from an archwarden config   |
+| `hooks`    | `install --claude-code`: the hooks that keep the rules while an agent writes      |
 | `doctor`   | whether `sugomi.json` means what you think (`--strict`), and whether each rule fires on a planted violation (`--verify`) |
 | `env`      | the environment variables the code reads and `.env.example` does not document ([envdrift](../envdrift/README.md)) |
 | `conventions` | the folders, files, specs, export names and calls the project's conventions ask for ([conventions](../conventions/README.md)) |
@@ -125,8 +132,191 @@ a wrong call says how to make the right one.
 | `dead`      | to clean up: unused files, exports, types and dependencies (needs `sugomi.json`) |
 | `layers`    | before it adds an import or creates a file: whether the layers allow it, and why not (needs a `layers` section) |
 | `conventions` | after it creates or moves files: what breaks a convention, and why (needs a `conventions` section) |
+| `describe`  | before it creates or moves a file: the rules of its path, with their why        |
+| `scaffold`  | before it writes a new file: the exports, spec and calls it needs               |
+| `check`     | before or after a write: what it breaks, with the new text of the file          |
+| `decisions` | when a rule puzzles it: the decision behind it, and what was rejected            |
 | `env`       | when it reads a new environment variable: what `.env.example` is missing        |
 | `map`       | for an overview of a folder: its module graph in Mermaid                        |
 
 The tools only read. Each call reads the files on disk, so the answers follow the agent's own
 edits; a project of 17,000 files takes about half a second a call.
+
+## Before you move a file: `sugomi impact`
+
+```sh
+sugomi impact src/domain/order/total.ts --to src/app/billing/total.ts
+sugomi impact 'src/*/shared' --to ../calcs --apply
+```
+
+An editor moves a file and rewrites its imports. It says nothing about whether the architecture
+lets the file be there, and it cannot rewrite an import written by package name or by alias.
+`sugomi impact` reports:
+
+- the rules that would start and stop applying to what moves;
+- the files that import it, and which imports would newly cross a boundary;
+- the imports to rewrite;
+- the files that import a module named only at runtime (`import(name)`), which may be one of
+  these: check them by hand.
+
+A spec beside a file goes with it, renamed as it is. A folder, or a glob of folders, moves with
+everything under it. For a folder, a `--to` that starts with `.` is a step from each folder
+it matches.
+
+`--apply` carries the move out: `git mv`, then every import of what moved is rewritten, those
+written by package name or by alias included, and the folders it empties are removed. It
+changes nothing when it refuses:
+
+- the working tree has changes;
+- a file would land on another;
+- an import cannot be rewritten;
+- some files import a module named only at runtime (`--force` to move anyway).
+
+## From JavaScript
+
+```js
+const sugomi = require("sugomi");
+
+const { findings } = await sugomi.check({ cwd: "path/to/project" });
+const before = await sugomi.check({ file: "src/ui/a.ts", text: next });
+const moved = await sugomi.impact("src/legacy/total.ts", "src/billing/total.ts");
+const { folders } = await sugomi.orphans({ glob: "src/**/shared/**" });
+```
+
+Each function runs the binary with `--json` and resolves to what it printed, so the API answers
+exactly what the CLI does. The functions are `check`, `impact`, `orphans`, `describe`,
+`scaffold`, `decisions` and `dead`. For any other command, `json(args)` returns its JSON and
+`run(args)` its exit code and output. Findings are no failure: a promise rejects only on a usage
+error or an invalid project, and the `Error` carries the exit code in `code`. Types ship with the
+package.
+
+## A page for a human: `sugomi check --html`
+
+```sh
+sugomi check --html report.html
+```
+
+Besides its usual output, `check` writes one self-contained page with no script. It lists each
+rule (its kind, level, scope, why and decision, and how many findings it has), then the findings
+grouped by rule, the ones allowed on purpose, and what the baseline accepts. It shows what
+`check` decided and cannot change it. It is no contract: tools read `--json`.
+
+## Does this folder have a reason to exist? `sugomi orphans`
+
+```sh
+sugomi orphans                         # every folder
+sugomi orphans 'src/**/shared/**'
+sugomi orphans src/order --by-file
+```
+
+For each source it reports who imports it: files of its own module, files outside it, both,
+or nobody. The results are grouped by folder. A folder that is all one kind gets a verdict:
+
+- **only used from outside** its module: it belongs to its callers, so its boundary is drawn
+  elsewhere;
+- **only used from inside**: it could be private;
+- **nobody**: dead, or reached only through a dynamic import.
+
+A module is the deepest folder the `roots` of a conventions rule hold, else the layer of
+`layers.order` that holds the file. Specs never get a row. A file's own spec never counts as an
+importer. Another file's spec is counted apart (`specs-only`), and it withholds the "drawn
+elsewhere" verdict when it sits in the same module.
+
+## Governance: is every file some rule's responsibility?
+
+```json
+{ "governance": "closed" }
+{ "governance": { "mode": "closed", "level": "warn" } }
+```
+
+With governance closed, `sugomi check` reports each source that no rule governs under the rule
+`governance`. A rule governs a file when the file is in `from` of a layers rule, a layer of
+`order` or the `roots` of `cycles`, or in a folder the `roots` of a conventions rule hold. An
+`ignore` then means *deliberately outside the architecture*. The long form gives the findings
+a level, so a project can watch the number fall in CI before it gates on it; `sugomi baseline`
+is the other way in. A preset cannot set it, and no rule may take the id `governance`.
+
+## Presets: `extends`
+
+A `sugomi.json` can build on presets, shared by the projects of a team:
+
+```json
+{
+  "extends": ["@acme/sugomi-preset", "./sugomi.base.json"],
+  "layers": { "forbid": [{ "id": "domain-is-pure", "level": "warn" }] }
+}
+```
+
+An entry is a path from the folder of the file (`./base.json`), or a package of a
+`node_modules` above it: its `sugomi.json`, or a JSON file of it (`@acme/presets/strict.json`).
+A preset may extend others. The last preset goes over the first, and the file over them all:
+
+- objects merge key by key;
+- lists of rules or decisions merge by `id`, so a project can change one field of a preset's
+  rule, such as its `level`, and add rules of its own;
+- any other list (`order`, `ignore`) replaces the preset's.
+
+## Exceptions: `sugomi-allow` and the baseline
+
+A comment above a line makes it a deliberate exception, with its reason where the next reader
+finds it:
+
+```ts
+// sugomi-allow domain-is-pure: the vendor SDK ships no types, tracked in ARCH-412
+import { Widget } from '@vendor/sdk';
+```
+
+Without a rule id it allows any rule on that line; with nothing after the colon it allows
+nothing. Only a finding with a line can be allowed. An allowed finding does not fail the check,
+but it is never hidden: every report lists it apart, with its reason (`"allowed"` in `--json`,
+a `::notice` in `--github`).
+
+`sugomi baseline` is the other kind of exception: *this repository has this debt today*. It
+writes `sugomi.baseline.json`, every finding of now by rule and file, which the checks and the
+hooks then leave out, saying how many they accepted and how many no longer occur.
+
+## Coming from archwarden
+
+`sugomi init --from archwarden` translates `arch.config.json` into the `decisions`, `layers` and
+`conventions` sections of `sugomi.json`, and `.archwarden/baseline.json` into
+`sugomi.baseline.json`:
+
+| archwarden                                   | sugomi                                          |
+| -------------------------------------------- | ----------------------------------------------- |
+| `import-boundary` with `forbid_import_from(_packages)` | a `forbid` rule of `layers`           |
+| `import-boundary` with `only_import_from`    | an `allow` rule of `layers`                     |
+| `import-boundary` with `forbid_reaching`     | a `reaching` rule of `layers`                   |
+| `import-cycle`                               | a `cycles` rule of `layers`                     |
+| `structure`, `presence`, `spec-pair`, `naming`, `call-obligation`, `no-passthrough`, `chokepoint` | the same rule of `conventions` |
+| `archwarden check`                           | `sugomi check`                                  |
+| `archwarden config doctor --strict`, `config verify-rules` | `sugomi doctor --strict`, `sugomi doctor --verify` |
+| `archwarden describe`, `scaffold`, `agent-guide` | `sugomi describe`, `scaffold`, `agent-guide` |
+| `archwarden install-hooks --claude-code`     | `sugomi hooks install --claude-code`            |
+| `archwarden baseline`                        | `sugomi baseline`                               |
+| `archwarden decisions` (the pages of `.archwarden/decisions/`) | `sugomi decisions --write [<dir>]` (`--check` in CI) |
+| `archwarden mcp` and `hook claude-code` in a container | `sugomi mcp --host <dir>`; the hook reads the `cwd` of its payload |
+
+The rules of each module are flattened and the keys become camelCase; it checks that the result
+loads before it writes anything.
+
+`sugomi decisions --write` keeps what people wrote between the markers of a page, archwarden's
+included. To move the pages, `git mv .archwarden/decisions docs/decisions` and write them once.
+
+## `sugomi hooks install --claude-code`
+
+**Keeps the rules while the agent writes, not only when it asks.** It writes three hooks in
+`.claude/settings.json`, all running `sugomi hook claude-code`, and the MCP server in `.mcp.json`:
+
+| Event          | Matcher               | What it does                                                         |
+| -------------- | --------------------- | -------------------------------------------------------------------- |
+| `PreToolUse`   | `Write\|Edit\|MultiEdit` | refuses a write that breaks a rule, judged on the file as the write would leave it |
+| `SessionStart` | none                  | tells the agent which rules govern the repository, after a compaction too |
+| `Stop`         | none                  | reports what the turn's changes broke, without blocking              |
+
+A write into a folder that still misses a required file passes with a note, so a folder of
+several required files can be created in any order. The hook never blocks by failing: an
+unreadable event or a broken `sugomi.json` lets the write through and says that sugomi did not
+check it. It edits only the `hooks` and `mcpServers` keys, keeps the order of the rest, and
+`sugomi hooks remove --claude-code` takes it all out again. The hooks name sugomi as the project
+runs it (`./node_modules/.bin/sugomi`, else `npx sugomi`); if the dependencies live only in a
+container, point them at a wrapper that runs sugomi there.

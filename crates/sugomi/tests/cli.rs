@@ -27,15 +27,21 @@ fn help_lists_the_commands() {
     assert_eq!((code, err.as_str()), (0, ""));
     for command in [
         "affected",
+        "agent-guide",
+        "check",
         "conventions",
         "dead",
         "decisions",
+        "describe",
         "doctor",
         "env",
         "explain",
+        "hook",
+        "hooks",
         "layers",
         "map",
         "mcp",
+        "scaffold",
         "schema",
     ] {
         assert!(out.contains(&format!("\n  {command} ")), "{command}: {out}");
@@ -196,7 +202,15 @@ fn schema_prints_the_published_schema_of_sugomi_json() {
     let sections: Vec<&String> = schema["properties"].as_object().unwrap().keys().collect();
     assert_eq!(
         sections,
-        ["$schema", "conventions", "decisions", "dead", "layers"]
+        [
+            "$schema",
+            "extends",
+            "conventions",
+            "decisions",
+            "governance",
+            "dead",
+            "layers"
+        ]
     );
     assert_eq!(schema["additionalProperties"], false);
     assert_eq!(

@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 fn serve(root: &Path, messages: &[Value]) -> Vec<Value> {
     let input: String = messages.iter().map(|m| format!("{m}\n")).collect();
     let mut output = Vec::new();
-    sugomi::mcp::serve(root, &mut input.as_bytes(), &mut output);
+    sugomi::mcp::serve(root, None, &mut input.as_bytes(), &mut output);
     String::from_utf8(output)
         .unwrap()
         .lines()
@@ -149,7 +149,12 @@ fn notifications_get_no_answer_and_wrong_messages_get_a_json_rpc_error() {
         ]
     );
     let mut output = Vec::new();
-    sugomi::mcp::serve(dir.path(), &mut "not json\n\n".as_bytes(), &mut output);
+    sugomi::mcp::serve(
+        dir.path(),
+        None,
+        &mut "not json\n\n".as_bytes(),
+        &mut output,
+    );
     let response: Value = serde_json::from_slice(&output).unwrap();
     assert_eq!(response["error"]["code"], -32700);
     assert_eq!(response["id"], Value::Null);
@@ -171,6 +176,11 @@ fn every_tool_says_when_to_use_it_takes_an_object_and_only_reads() {
             "dead",
             "layers",
             "conventions",
+            "describe",
+            "scaffold",
+            "check",
+            "impact",
+            "decisions",
             "env",
             "map"
         ]
@@ -341,8 +351,19 @@ fn sugomi_mcp_serves_on_stdio_until_its_input_ends() {
     assert_eq!((code, out.len()), (2, 0));
     assert_eq!(err, format!("{}\n", sugomi::mcp::USAGE));
 
+    // In a container, the agent names files by their path on the host.
+    let host = if cfg!(windows) {
+        "C:\\host\\repo"
+    } else {
+        "/host/repo"
+    };
+    let file = if cfg!(windows) {
+        "C:\\host\\repo\\src\\db.js"
+    } else {
+        "/host/repo/src/db.js"
+    };
     let mut child = Command::new(env!("CARGO_BIN_EXE_sugomi"))
-        .arg("mcp")
+        .args(["mcp", "--host", host])
         .current_dir(dir.path())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -352,7 +373,7 @@ fn sugomi_mcp_serves_on_stdio_until_its_input_ends() {
     writeln!(
         stdin,
         "{}",
-        json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "importers", "arguments": {"file": "src/db.js"}}})
+        json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "importers", "arguments": {"file": file, "n": 1}}})
     )
     .unwrap();
     drop(stdin);
@@ -567,5 +588,69 @@ fn conventions_lists_what_breaks_a_convention_in_some_paths() {
             .unwrap()
             .len(),
         2
+    );
+}
+
+#[test]
+fn describe_scaffold_check_and_decisions_answer_before_the_agent_writes() {
+    let dir = layered();
+    let root = dir.path();
+    let (text, error) = call(root, "describe", json!({"path": "./controller/new.js"}));
+    assert!(!error, "{text}");
+    let described: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(described["rules"][0]["id"], "secret");
+    assert_eq!(described["rules"][0]["decision"]["title"], "Secrets");
+    let (text, error) = call(root, "scaffold", json!({"path": "service/new.js"}));
+    assert!(!error, "{text}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&text).unwrap()["path"],
+        "service/new.js"
+    );
+    let (text, error) = call(root, "describe", json!({}));
+    assert_eq!(
+        (text.as_str(), error),
+        ("path: a path from the root of the project is needed", true)
+    );
+    let (text, error) = call(
+        root,
+        "check",
+        json!({"file": "controller/user.js", "text": "require('../domain/secret');"}),
+    );
+    assert!(!error, "{text}");
+    let findings: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(findings["findings"][0]["rule"], "secret");
+    let (text, _) = call(root, "check", json!({"file": "controller/user.js"}));
+    assert_eq!(text, "{\"findings\":[]}");
+    let (text, _) = call(root, "check", json!({}));
+    assert!(text.contains("\"rule\":\"order\""), "{text}");
+    let (text, error) = call(root, "decisions", json!({"id": "ADR-1"}));
+    assert!(!error, "{text}");
+    assert_eq!(serde_json::from_str::<Value>(&text).unwrap()["id"], "ADR-1");
+    let (text, _) = call(root, "decisions", json!({}));
+    assert!(
+        text.starts_with("{\"decisions\":[{\"id\":\"ADR-1\""),
+        "{text}"
+    );
+}
+
+#[test]
+fn impact_says_what_a_move_would_change_before_the_agent_moves() {
+    let dir = layered();
+    let root = dir.path();
+    let (text, error) = call(
+        root,
+        "impact",
+        json!({"path": "./domain/secret.js", "to": "service/secret.js"}),
+    );
+    assert!(!error, "{text}");
+    let impact: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(impact["moves"][0]["to"], "service/secret.js");
+    let (text, error) = call(root, "impact", json!({"path": "domain/secret.js"}));
+    assert_eq!(
+        (text.as_str(), error),
+        (
+            "path and to: paths from the root of the project are needed",
+            true
+        )
     );
 }
