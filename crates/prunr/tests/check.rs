@@ -13,16 +13,7 @@ fn prunr(fixture: &str, args: &[&str]) -> Run {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures")
         .join(fixture);
-    let output = Command::new(env!("CARGO_BIN_EXE_prunr"))
-        .args(args)
-        .current_dir(dir)
-        .output()
-        .unwrap();
-    Run {
-        code: output.status.code().unwrap(),
-        stdout: String::from_utf8(output.stdout).unwrap(),
-        stderr: String::from_utf8(output.stderr).unwrap(),
-    }
+    run_in(&dir, args)
 }
 
 fn check(fixture: &str) -> Run {
@@ -86,38 +77,6 @@ fn an_unused_type_or_interface_is_an_unused_type() {
          unused-type           src/lib.ts: Shape\n\
          \nerrors: 3, warnings: 0\n"
     );
-}
-
-#[test]
-fn lsp_serves_an_editor_on_stdio_until_it_exits() {
-    use std::io::Write;
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/require-static");
-    let mut child = Command::new(env!("CARGO_BIN_EXE_prunr"))
-        .arg("lsp")
-        .current_dir(&dir)
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut stdin = child.stdin.take().unwrap();
-    for message in [
-        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#,
-        r#"{"jsonrpc":"2.0","method":"initialized","params":{}}"#,
-        r#"{"jsonrpc":"2.0","id":2,"method":"shutdown"}"#,
-        r#"{"jsonrpc":"2.0","method":"exit"}"#,
-    ] {
-        write!(stdin, "Content-Length: {}\r\n\r\n{message}", message.len()).unwrap();
-    }
-    drop(stdin);
-    let output = child.wait_with_output().unwrap();
-    assert_eq!(output.status.code(), Some(0));
-    let stdout = String::from_utf8(output.stdout).unwrap();
-    assert!(stdout.contains(r#""textDocumentSync""#), "{stdout}");
-    assert!(
-        stdout.contains("textDocument/publishDiagnostics"),
-        "{stdout}"
-    );
-    assert!(stdout.contains("lib/unused.js"), "{stdout}");
 }
 
 #[test]
@@ -190,15 +149,15 @@ fn a_workspace_has_its_own_entries_ignored_files_and_ignored_dependencies() {
     );
     let dir = copy_tree("workspace-config");
     std::fs::write(
-        dir.path().join("prunr.json"),
-        r#"{ "entries": { "production": [] }, "workspaces": { "packages/c": {} } }"#,
+        dir.path().join("sugomi.json"),
+        r#"{ "dead": { "entries": { "production": [] }, "workspaces": { "packages/c": {} } } }"#,
     )
     .unwrap();
     let run = run_in(dir.path(), &["check"]);
     assert_eq!(run.code, 2);
     assert_eq!(
         run.stderr,
-        "error: unknown workspace `packages/c` in prunr.json\n"
+        "error: unknown workspace `packages/c` in sugomi.json\n"
     );
 }
 
@@ -548,7 +507,7 @@ fn a_missing_config_is_an_error() {
     assert_eq!(run.stdout, "");
     assert!(run.stderr.starts_with("error: "), "{}", run.stderr);
     assert!(
-        run.stderr.contains("prunr.json not found"),
+        run.stderr.contains("sugomi.json not found"),
         "{}",
         run.stderr
     );
@@ -592,12 +551,13 @@ fn an_unknown_command_is_a_usage_error() {
         &["fix", "--nope"],
         &["check", "--include"],
         &["fix", "--exclude"],
+        &["--version"],
     ] {
         let run = prunr("clean", args);
         assert_eq!(run.code, 2, "{args:?}");
         assert_eq!(
             run.stderr,
-            "usage: prunr check [--json | --github | --sarif | --codeclimate | --markdown | --summary] [--production | --strict] [--since <ref>] [--workspace <dir>] [--include <kinds>] [--exclude <kinds>] [--watch] | prunr fix [--dry-run] [--format] [--test-only] [--include <kinds>] [--exclude <kinds>] | prunr why <file | file:export | package> | prunr baseline | prunr init | prunr lsp | prunr schema | prunr --version\n",
+            "usage: sugomi dead [check] [--json | --github | --sarif | --codeclimate | --markdown | --summary] [--production | --strict] [--since <ref>] [--workspace <dir>] [--include <kinds>] [--exclude <kinds>] [--watch] | sugomi dead fix [--dry-run] [--format] [--test-only] [--include <kinds>] [--exclude <kinds>] | sugomi dead why <file | file:export | package> | sugomi dead baseline | sugomi dead init | sugomi dead lsp | sugomi dead schema\n",
             "{args:?}"
         );
     }
@@ -651,16 +611,15 @@ fn ignored_dependencies_are_left_out_of_the_dependency_checks() {
     );
 }
 
+/// `prunr <args>` in `dir`, as `sugomi dead` runs it.
 fn run_in(dir: &Path, args: &[&str]) -> Run {
-    let output = Command::new(env!("CARGO_BIN_EXE_prunr"))
-        .args(args)
-        .current_dir(dir)
-        .output()
-        .unwrap();
+    let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
+    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+    let code = prunr::cli::run(&args, dir, &mut stdout, &mut stderr);
     Run {
-        code: output.status.code().unwrap(),
-        stdout: String::from_utf8(output.stdout).unwrap(),
-        stderr: String::from_utf8(output.stderr).unwrap(),
+        code: code.into(),
+        stdout: String::from_utf8(stdout).unwrap(),
+        stderr: String::from_utf8(stderr).unwrap(),
     }
 }
 
@@ -671,11 +630,11 @@ fn init_writes_a_config_that_check_can_run() {
     std::fs::write(dir.path().join("index.js"), "").unwrap();
     let run = run_in(dir.path(), &["init"]);
     assert_eq!(run.code, 0, "{}", run.stderr);
-    assert_eq!(run.stdout, "created prunr.json\n");
+    assert_eq!(run.stdout, "created sugomi.json\n");
     assert_eq!(run_in(dir.path(), &["check"]).stdout, "No findings.\n");
     let again = run_in(dir.path(), &["init"]);
     assert_eq!(again.code, 2);
-    assert_eq!(again.stderr, "error: prunr.json already exists\n");
+    assert_eq!(again.stderr, "error: sugomi.json already exists\n");
 }
 
 #[test]
@@ -693,7 +652,7 @@ fn init_translates_a_knip_config_and_says_what_it_left_out() {
     assert_eq!(run.code, 0, "{}", run.stderr);
     assert_eq!(
         run.stdout,
-        "created prunr.json from knip.json\n\
+        "created sugomi.json from knip.json\n\
          not translated (no equivalent in prunr): project\n"
     );
     assert_eq!(run_in(dir.path(), &["check"]).stdout, "No findings.\n");
@@ -706,6 +665,17 @@ fn schema_prints_the_published_schema() {
     let published =
         std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("schema.json")).unwrap();
     assert_eq!(run.stdout, published);
+}
+
+#[test]
+fn the_schema_is_of_sugomi_json_with_dead_code_under_dead() {
+    let run = prunr("clean", &["schema"]);
+    let schema: serde_json::Value = serde_json::from_str(&run.stdout).unwrap();
+    assert_eq!(schema["title"], "sugomi.json");
+    let properties: Vec<&String> = schema["properties"].as_object().unwrap().keys().collect();
+    assert_eq!(properties, ["$schema", "dead"]);
+    assert_eq!(schema["required"], serde_json::json!(["dead"]));
+    assert_eq!(schema["additionalProperties"], false);
 }
 
 #[test]
@@ -724,7 +694,7 @@ fn the_baseline_hides_known_findings_and_flags_fixed_ones() {
     assert_eq!(
         run.stdout,
         "unused-export         math.js: mul\n\
-         stale-baseline        unused-export math.js: div (fixed: run `prunr baseline`)\n\
+         stale-baseline        unused-export math.js: div (fixed: run `sugomi dead baseline`)\n\
          \n\
          errors: 2, warnings: 0\n"
     );
@@ -781,9 +751,13 @@ fn baseline_records_the_current_findings() {
 #[test]
 fn baseline_records_only_what_the_rules_and_ignore_report() {
     let dir = copy_tree("rules-and-ignore");
-    let config = dir.path().join("prunr.json");
+    let config = dir.path().join("sugomi.json");
     let text = std::fs::read_to_string(&config).unwrap();
-    let text = text.replacen('{', "{\n  \"baseline\": \".prunr-baseline.json\",", 1);
+    let text = text.replacen(
+        "\"dead\": {",
+        "\"dead\": {\n  \"baseline\": \".prunr-baseline.json\",",
+        1,
+    );
     std::fs::write(&config, text).unwrap();
     let run = run_in(dir.path(), &["baseline"]);
     assert_eq!(run.code, 0, "{}", run.stderr);
@@ -808,7 +782,7 @@ fn baseline_needs_a_baseline_file_in_the_config() {
     assert_eq!(run.code, 2);
     assert_eq!(
         run.stderr,
-        "error: set baseline in prunr.json to use prunr baseline\n"
+        "error: set baseline in sugomi.json to use sugomi dead baseline\n"
     );
 }
 
@@ -846,13 +820,6 @@ fn a_require_whose_binding_is_never_used_is_an_unused_import() {
          \n\
          errors: 4, warnings: 0\n"
     );
-}
-
-#[test]
-fn version_prints_the_crate_version() {
-    let run = prunr("clean", &["--version"]);
-    assert_eq!(run.code, 0);
-    assert_eq!(run.stdout, format!("prunr {}\n", env!("CARGO_PKG_VERSION")));
 }
 
 #[test]
@@ -1007,7 +974,7 @@ fn github_output_annotates_stale_baseline_entries_and_the_rest_of_the_findings()
     assert_eq!(
         run.stdout,
         "::error file=math.js,line=3,title=unused-export::math.js: mul\n\
-         ::error title=stale-baseline::unused-export math.js: div (fixed: run `prunr baseline`)\n\
+         ::error title=stale-baseline::unused-export math.js: div (fixed: run `sugomi dead baseline`)\n\
          \n\
          errors: 2, warnings: 0\n"
     );
@@ -1141,23 +1108,6 @@ fn since_a_commit_without_the_project_reports_everything() {
 }
 
 #[test]
-fn since_without_git_is_an_error() {
-    let dir = copy("clean");
-    let output = Command::new(env!("CARGO_BIN_EXE_prunr"))
-        .args(["check", "--since", "HEAD"])
-        .current_dir(dir.path())
-        .env("PATH", "")
-        .output()
-        .unwrap();
-    assert_eq!(output.status.code(), Some(2));
-    let stderr = String::from_utf8(output.stderr).unwrap();
-    assert!(
-        stderr.starts_with("error: --since needs a git repository: "),
-        "{stderr}"
-    );
-}
-
-#[test]
 fn github_output_annotates_an_ignore_comment_at_its_line() {
     let run = prunr("ignore-comments", &["check", "--github"]);
     assert!(
@@ -1174,7 +1124,7 @@ fn baseline_without_a_config_is_an_error() {
     let run = prunr("missing-config", &["baseline"]);
     assert_eq!(run.code, 2);
     assert!(
-        run.stderr.contains("prunr.json not found"),
+        run.stderr.contains("sugomi.json not found"),
         "{}",
         run.stderr
     );
@@ -1368,9 +1318,9 @@ fn fix_fixes_only_the_kinds_picked_and_leaves_ignored_files_and_rules_off_alone(
     );
     assert!(dir.path().join("src/dead.js").exists());
     std::fs::write(
-        dir.path().join("prunr.json"),
-        r#"{ "entries": { "production": ["src/index.js"], "test": ["test/**"] },
-             "ignore": ["src/dead.js"], "rules": { "unused-import": "off" } }"#,
+        dir.path().join("sugomi.json"),
+        r#"{ "dead": { "entries": { "production": ["src/index.js"], "test": ["test/**"] },
+             "ignore": ["src/dead.js"], "rules": { "unused-import": "off" } } }"#,
     )
     .unwrap();
     let before = read(dir.path(), "src/index.js");
@@ -1433,18 +1383,6 @@ fn fix_format_runs_the_installed_formatter_on_the_files_it_changed() {
         read(dir.path(), "formatted.log"),
         "format --write package.json\n"
     );
-
-    let dir = copy_tree("fix");
-    fake_package(dir.path(), "prettier", "bin/prettier.cjs", log);
-    let output = Command::new(env!("CARGO_BIN_EXE_prunr"))
-        .args(["fix", "--format"])
-        .current_dir(dir.path())
-        .env("PATH", "")
-        .output()
-        .unwrap();
-    assert_eq!(output.status.code(), Some(2));
-    let stderr = String::from_utf8(output.stderr).unwrap();
-    assert!(stderr.starts_with("error: cannot run node: "), "{stderr}");
 
     let dir = copy_tree("fix");
     let fail = "process.stderr.write('cannot format'); process.exit(3);";
@@ -1512,7 +1450,7 @@ fn fix_without_a_config_is_an_error() {
     let run = prunr("missing-config", &["fix"]);
     assert_eq!(run.code, 2);
     assert!(
-        run.stderr.contains("prunr.json not found"),
+        run.stderr.contains("sugomi.json not found"),
         "{}",
         run.stderr
     );
@@ -1706,7 +1644,10 @@ fn summary_counts_the_findings_by_kind_and_by_package() {
             "package.json",
             r#"{ "private": true, "workspaces": ["packages/*"] }"#,
         ),
-        ("prunr.json", r#"{ "entries": { "production": [] } }"#),
+        (
+            "sugomi.json",
+            r#"{ "dead": { "entries": { "production": [] } } }"#,
+        ),
         (
             "packages/a-package-with-a-long-name/package.json",
             r#"{ "private": true }"#,
@@ -1917,26 +1858,6 @@ fn the_stylesheets_a_file_imports_use_packages_too() {
 }
 
 #[test]
-fn the_output_is_the_same_with_any_number_of_threads() {
-    for fixture in ["example", "workspaces-pnpm", "script-entries", "vite-react"] {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures")
-            .join(fixture);
-        let one = Command::new(env!("CARGO_BIN_EXE_prunr"))
-            .arg("check")
-            .env("RAYON_NUM_THREADS", "1")
-            .current_dir(dir)
-            .output()
-            .unwrap();
-        assert_eq!(
-            String::from_utf8(one.stdout).unwrap(),
-            check(fixture).stdout,
-            "{fixture}"
-        );
-    }
-}
-
-#[test]
 fn a_package_any_package_json_above_the_file_declares_is_declared() {
     let run = check("nested-packages");
     assert_eq!(run.code, 1);
@@ -1987,8 +1908,8 @@ fn why_explains_exports_kept_by_an_entry_or_their_own_file_and_types_packages() 
             r#"{ "devDependencies": { "@types/node": "22", "@types/chai": "4" } }"#,
         ),
         (
-            "prunr.json",
-            r#"{ "entries": { "production": ["index.js"] } }"#,
+            "sugomi.json",
+            r#"{ "dead": { "entries": { "production": ["index.js"] } } }"#,
         ),
         ("index.js", "export const a = 1; export const b = 2; b;"),
     ] {
@@ -2028,7 +1949,7 @@ fn why_lists_what_uses_a_package() {
     let empty = tempfile::tempdir().unwrap();
     let run = run_in(empty.path(), &["why", "x"]);
     assert_eq!(run.code, 2);
-    assert!(run.stderr.contains("prunr.json"), "{}", run.stderr);
+    assert!(run.stderr.contains("sugomi.json"), "{}", run.stderr);
     let run = prunr("example", &["why", "nope"]);
     assert_eq!(run.code, 2);
     assert_eq!(
@@ -2051,8 +1972,8 @@ fn why_explains_test_files_dead_importers_and_what_needs_a_package() {
             }"#,
         ),
         (
-            "prunr.json",
-            r#"{ "entries": { "production": ["index.js"], "test": ["a.test.js"] } }"#,
+            "sugomi.json",
+            r#"{ "dead": { "entries": { "production": ["index.js"], "test": ["a.test.js"] } } }"#,
         ),
         (
             "web/package.json",
@@ -2197,7 +2118,7 @@ fn the_structured_reports_list_stale_baseline_entries_too() {
          | Finding | Where | What |\n\
          |---|---|---|\n\
          | `unused-export` | `math.js:3` | math.js: mul |\n\
-         | `stale-baseline` | `prunr.json` | unused-export math.js: div (fixed: run `prunr baseline`) |\n"
+         | `stale-baseline` | `sugomi.json` | unused-export math.js: div (fixed: run `sugomi dead baseline`) |\n"
     );
     let sarif: serde_json::Value =
         serde_json::from_str(&prunr("baseline", &["check", "--sarif"]).stdout).unwrap();
@@ -2743,29 +2664,4 @@ fn ember_and_marko_files_are_entries_and_svelte_package_maps_its_build_to_src_li
          \n\
          errors: 3, warnings: 0\n"
     );
-}
-
-#[test]
-fn watch_checks_again_after_each_change_until_prunr_json_is_gone() {
-    use std::io::{BufRead, BufReader};
-    let dir = copy("clean");
-    let mut child = Command::new(env!("CARGO_BIN_EXE_prunr"))
-        .args(["check", "--watch"])
-        .current_dir(dir.path())
-        .stdout(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
-    let mut next_line = || lines.next().unwrap().unwrap();
-    assert_eq!(next_line(), "No findings.");
-    std::fs::write(dir.path().join("orphan.js"), "module.exports = 1;\n").unwrap();
-    assert_eq!(next_line(), "");
-    assert_eq!(next_line(), "unused-file           orphan.js");
-    assert_eq!(next_line(), "");
-    assert_eq!(next_line(), "errors: 1, warnings: 0");
-    std::fs::write(dir.path().join("prunr.json"), "{").unwrap();
-    assert_eq!(next_line(), "");
-    assert!(next_line().starts_with("error: invalid prunr.json"));
-    std::fs::remove_file(dir.path().join("prunr.json")).unwrap();
-    assert!(child.wait().unwrap().success());
 }

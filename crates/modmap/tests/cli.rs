@@ -1,7 +1,6 @@
 //! `modmap` run against the projects in `tests/fixtures/`, one per kind of project.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -88,8 +87,8 @@ fn the_diagram_of_a_commonjs_api_is_written_between_the_markers() {
     assert_eq!(
         read(dir.path(), "README.md"),
         format!(
-            "# commonjs-api\n\n<!-- modmap:start -->\n```mermaid\n{COMMONJS_API}```\n\
-             <!-- modmap:end -->\n"
+            "# commonjs-api\n\n<!-- sugomi:map:start -->\n```mermaid\n{COMMONJS_API}```\n\
+             <!-- sugomi:map:end -->\n"
         )
     );
     let (code, out, _) = run(dir.path(), &[]);
@@ -103,15 +102,15 @@ fn check_fails_when_a_diagram_is_not_the_graph_of_the_code() {
     let (code, out, _) = run(dir.path(), &["--check"]);
     assert_eq!(
         out,
-        "Stale: README.md:3\n\n1 of 1 diagram is stale: run modmap to redraw it\n"
+        "Stale: README.md:3\n\n1 of 1 diagram is stale: run sugomi map to redraw it\n"
     );
     assert_eq!(code, 1);
     let (code, out, _) = run(dir.path(), &["--check", "--github"]);
     assert_eq!(
         out,
         "::error file=README.md,line=3,title=stale diagram::This diagram is not the module \
-         graph of the code: run npx @sugomi-js/modmap to redraw it\n\
-         1 of 1 diagram is stale: run modmap to redraw it\n"
+         graph of the code: run npx sugomi map to redraw it\n\
+         1 of 1 diagram is stale: run sugomi map to redraw it\n"
     );
     assert_eq!(code, 1);
     run(dir.path(), &[]);
@@ -187,16 +186,16 @@ fn without_a_diagram_in_the_docs_it_prints_one_and_says_how_to_keep_it() {
     );
     assert_eq!(
         err,
-        "modmap: no diagram in the Markdown files here, so this is the one of the project. \
-         To keep it in a file, write <!-- modmap:start --> and <!-- modmap:end --> in it, on \
-         lines of their own, and run modmap again.\n"
+        "sugomi map: no diagram in the Markdown files here, so this is the one of the project. \
+         To keep it in a file, write <!-- sugomi:map:start --> and <!-- sugomi:map:end --> in it, on \
+         lines of their own, and run sugomi map again.\n"
     );
     assert_eq!(code, 0);
     let (code, out, err) = run(&fixture("esm-typescript"), &["--check"]);
     assert_eq!(out, "");
     assert_eq!(
         err,
-        "modmap: no diagram to check: no Markdown file here has <!-- modmap:start -->\n"
+        "sugomi map: no diagram to check: no Markdown file here has <!-- sugomi:map:start -->\n"
     );
     assert_eq!(code, 2);
 }
@@ -206,7 +205,7 @@ fn a_diagram_draws_the_folder_of_its_file_or_the_path_from_it() {
     let dir = copy("monorepo");
     let (code, out, _) = run(dir.path(), &["--check"]);
     assert!(
-        out.ends_with("\n2 of 2 diagrams are stale: run modmap to redraw it\n"),
+        out.ends_with("\n2 of 2 diagrams are stale: run sugomi map to redraw it\n"),
         "{out}"
     );
     assert_eq!(code, 1);
@@ -245,11 +244,14 @@ fn only_the_markdown_files_named_are_drawn() {
     let (code, _, err) = run(dir.path(), &["package.json"]);
     assert_eq!(
         err,
-        "modmap: no diagram to draw: package.json has no <!-- modmap:start -->\n"
+        "sugomi map: no diagram to draw: package.json has no <!-- sugomi:map:start -->\n"
     );
     assert_eq!(code, 2);
     let (code, _, err) = run(dir.path(), &["nope.md"]);
-    assert!(err.starts_with("modmap: cannot read nope.md: "), "{err}");
+    assert!(
+        err.starts_with("sugomi map: cannot read nope.md: "),
+        "{err}"
+    );
     assert_eq!(code, 2);
 }
 
@@ -258,14 +260,14 @@ fn a_wrong_diagram_says_its_file_and_line_and_nothing_is_written() {
     let dir = copy("monorepo");
     std::fs::write(
         dir.path().join("docs/architecture.md"),
-        "<!-- modmap:start --depth 0 -->\n<!-- modmap:end -->\n",
+        "<!-- sugomi:map:start --depth 0 -->\n<!-- sugomi:map:end -->\n",
     )
     .unwrap();
     let (code, out, err) = run(dir.path(), &[]);
     assert_eq!(out, "");
     assert_eq!(
         err,
-        "modmap: docs/architecture.md: line 1: --depth must be a whole number from 1: 0\n"
+        "sugomi map: docs/architecture.md: line 1: --depth must be a whole number from 1: 0\n"
     );
     assert_eq!(code, 2);
     assert!(!read(dir.path(), "apps/web/README.md").contains("flowchart"));
@@ -276,13 +278,13 @@ fn a_wrong_diagram_says_its_file_and_line_and_nothing_is_written() {
     ] {
         std::fs::write(
             dir.path().join("docs/architecture.md"),
-            format!("<!-- modmap:start {path} -->\n<!-- modmap:end -->\n"),
+            format!("<!-- sugomi:map:start {path} -->\n<!-- sugomi:map:end -->\n"),
         )
         .unwrap();
         let (code, _, err) = run(dir.path(), &["docs/architecture.md"]);
         assert_eq!(
             err,
-            format!("modmap: docs/architecture.md: line 1: {error}\n")
+            format!("sugomi map: docs/architecture.md: line 1: {error}\n")
         );
         assert_eq!(code, 2);
     }
@@ -297,7 +299,10 @@ fn a_file_that_cannot_be_written_is_an_error() {
     std::fs::set_permissions(&readme, permissions).unwrap();
     let (code, out, err) = run(dir.path(), &[]);
     assert_eq!(out, "");
-    assert!(err.starts_with("modmap: cannot write README.md: "), "{err}");
+    assert!(
+        err.starts_with("sugomi map: cannot write README.md: "),
+        "{err}"
+    );
     assert_eq!(code, 2);
 }
 
@@ -317,19 +322,27 @@ fn a_file_that_does_not_parse_and_an_import_of_no_file_are_warned_about() {
     );
     let lines: Vec<&str> = err.lines().collect();
     assert!(
-        lines[0].starts_with("modmap: skipped b.js, which does not parse: "),
+        lines[0].starts_with("sugomi map: skipped b.js, which does not parse: "),
         "{err}"
     );
-    assert_eq!(lines[1], "modmap: a.js imports ./gone, which is no file");
+    assert_eq!(
+        lines[1],
+        "sugomi map: a.js imports ./gone, which is no file"
+    );
     assert_eq!(code, 0);
     let (code, _, err) = run(dir.path(), &["--print", "--include", "*.ts"]);
-    assert_eq!(err.lines().last(), Some("modmap: no module to draw"));
+    assert_eq!(err.lines().last(), Some("sugomi map: no module to draw"));
     assert_eq!(code, 2);
 }
 
 #[test]
 fn a_wrong_argument_prints_the_usage() {
-    for args in [&["--nope"][..], &["--depth", "1"], &["--github"]] {
+    for args in [
+        &["--nope"][..],
+        &["--depth", "1"],
+        &["--github"],
+        &["--version"],
+    ] {
         let (code, out, err) = run(&fixture("monorepo"), args);
         assert_eq!(out, "");
         assert_eq!(err, format!("{}\n", modmap::cli::USAGE), "{args:?}");
@@ -342,12 +355,12 @@ fn a_wrong_option_says_what_is_wrong() {
     let (code, _, err) = run(&fixture("monorepo"), &["--print", "--check"]);
     assert_eq!(
         err,
-        "modmap: unknown option --check: modmap knows --depth, --include, --exclude, --files, \
+        "sugomi map: unknown option --check: sugomi map knows --depth, --include, --exclude, --files, \
          --packages and --tests\n"
     );
     assert_eq!(code, 2);
     let (code, _, err) = run(&fixture("monorepo"), &["--print", "apps", "packages"]);
-    assert_eq!(err, "modmap: two folders to draw: apps and packages\n");
+    assert_eq!(err, "sugomi map: two folders to draw: apps and packages\n");
     assert_eq!(code, 2);
 }
 
@@ -365,23 +378,10 @@ fn the_readme_shows_the_diagram_of_its_example() {
 }
 
 #[test]
-fn help_and_version() {
+fn help() {
     let (code, out, _) = run(&fixture("monorepo"), &["--help"]);
-    assert!(out.starts_with("modmap draws"), "{out}");
+    assert!(out.starts_with("sugomi map draws"), "{out}");
     assert!(out.contains(modmap::cli::USAGE));
+    assert!(modmap::cli::USAGE.starts_with("usage: sugomi map "));
     assert_eq!(code, 0);
-    let (code, out, _) = run(&fixture("monorepo"), &["--version"]);
-    assert_eq!(out, format!("modmap {}\n", env!("CARGO_PKG_VERSION")));
-    assert_eq!(code, 0);
-}
-
-#[test]
-fn the_binary_runs_in_the_current_directory() {
-    let output = Command::new(env!("CARGO_BIN_EXE_modmap"))
-        .current_dir(fixture("commonjs-api"))
-        .args(["--print"])
-        .output()
-        .unwrap();
-    assert_eq!(String::from_utf8(output.stdout).unwrap(), COMMONJS_API);
-    assert_eq!(output.status.code(), Some(0));
 }

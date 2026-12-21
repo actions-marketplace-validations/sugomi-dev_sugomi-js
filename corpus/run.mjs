@@ -3,7 +3,7 @@
 // to a commit, and writes what each one finds and how long it takes.
 //
 //   node corpus/run.mjs [--only express,koa] [--install] [--knip] [--jobs 8] [--reinit]
-//                       [--prunr path]
+//                       [--sugomi path]
 //
 // Projects run in parallel, `--jobs` at a time (default: one per core). For benchmark numbers,
 // run with `--jobs 1`: in parallel, the tools compete for the CPU and their times grow.
@@ -12,7 +12,7 @@
 // (default: ~/.cache/prunr-corpus). See corpus/README.md.
 
 import { spawn } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { availableParallelism, homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
@@ -26,15 +26,16 @@ const option = (name) => {
 };
 
 const cache = process.env.PRUNR_CORPUS_DIR ?? join(homedir(), ".cache", "prunr-corpus");
-const prunr = resolve(option("prunr") ?? join(here, "..", "target", "release", "prunr"));
+// prunr is `sugomi dead`: the path is the sugomi binary.
+const sugomi = resolve(option("sugomi") ?? join(here, "..", "target", "release", "sugomi"));
 const knipVersion = option("knip-version") ?? "5";
 const only = option("only")?.split(",");
 const jobs = Math.max(1, Number(option("jobs") ?? availableParallelism()));
 const { repositories } = JSON.parse(readFileSync(join(here, "repos.json"), "utf8"));
 const selected = repositories.filter((repo) => !only || only.includes(repo.name));
 
-if (!existsSync(prunr)) {
-  console.error(`prunr not found at ${prunr}: run cargo build --release, or pass --prunr`);
+if (!existsSync(sugomi)) {
+  console.error(`sugomi not found at ${sugomi}: run cargo build --release, or pass --sugomi`);
   process.exit(2);
 }
 
@@ -95,16 +96,21 @@ async function install(dir) {
   return result.status === 0 ? "installed" : `failed: ${result.stderr.slice(-400)}`;
 }
 
-/** The prunr.json of the corpus for this repository, or one `prunr init` writes. */
+/**
+ * The sugomi.json of the corpus for this repository, or one `sugomi dead init` writes. A config
+ * of the corpus written for prunr, without a `dead` section, is put under one.
+ */
 async function configure(repo, dir) {
   const config = join(here, "configs", `${repo.name}.json`);
   if (existsSync(config)) {
-    copyFileSync(config, join(dir, "prunr.json"));
+    const corpus = JSON.parse(readFileSync(config, "utf8"));
+    const file = "dead" in corpus ? corpus : { dead: corpus };
+    writeFileSync(join(dir, "sugomi.json"), `${JSON.stringify(file, null, 2)}\n`);
     return "corpus";
   }
-  if (existsSync(join(dir, "prunr.json")) && !flag("reinit")) return "existing";
-  rmSync(join(dir, "prunr.json"), { force: true });
-  const result = await run(prunr, ["init"], dir);
+  if (existsSync(join(dir, "sugomi.json")) && !flag("reinit")) return "existing";
+  rmSync(join(dir, "sugomi.json"), { force: true });
+  const result = await run(sugomi, ["dead", "init"], dir);
   return result.status === 0 ? "init" : `init failed: ${result.stderr.trim()}`;
 }
 
@@ -184,7 +190,7 @@ async function project(repo) {
       row.install = await install(dir);
     }
     row.config = await configure(repo, dir);
-    const ours = await run(prunr, ["check", "--json"], dir);
+    const ours = await run(sugomi, ["dead", "check", "--json"], dir);
     writeFileSync(join(results, "prunr.json"), ours.stdout);
     row.prunrSeconds = ours.seconds;
     if (ours.status === 2) {

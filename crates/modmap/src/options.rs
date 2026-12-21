@@ -1,4 +1,4 @@
-//! What one diagram shows, written as flags: in its marker (`<!-- modmap:start src --depth 2 -->`)
+//! What one diagram shows, written as flags: in its marker (`<!-- sugomi:map:start src --depth 2 -->`)
 //! or on the command line.
 
 /// What one diagram shows.
@@ -52,7 +52,7 @@ impl Options {
                 "--tests" => options.tests = true,
                 flag if flag.starts_with("--") => {
                     return Err(format!(
-                        "unknown option {flag}: modmap knows --depth, --include, --exclude, \
+                        "unknown option {flag}: sugomi map knows --depth, --include, --exclude, \
                          --files, --packages and --tests"
                     ));
                 }
@@ -121,7 +121,7 @@ mod tests {
         assert_eq!(
             args("--colors"),
             Err(
-                "unknown option --colors: modmap knows --depth, --include, --exclude, \
+                "unknown option --colors: sugomi map knows --depth, --include, --exclude, \
                  --files, --packages and --tests"
                     .into()
             )

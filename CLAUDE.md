@@ -13,8 +13,9 @@ qualquer coisa.
 
 Este repositório é o `sugomi-js`, o monorepo das ferramentas da sugomi para projetos Node.js. É um
 workspace Cargo sem pacote na raiz: cada ferramenta é um crate em `crates/` (o prunr em
-`crates/prunr`), lançado sozinho pelo release-please. Um commit conta para uma ferramenta só quando
-toca a pasta dela; uma mudança na raiz (CI, docs, `Cargo.lock`) não lança nada.
+`crates/prunr`), e o `crates/sugomi` é o binário único que as roda como comandos (`sugomi dead`,
+`map`, `env`, `affected`). Só o sugomi é lançado e publicado: um `feat` ou `fix` em qualquer
+crate entra na próxima versão dele.
 
 - `crates/sugomi-core` é o que as ferramentas compartilham: quais arquivos são fontes, o parse
   com oxc, a resolução de `require()` e `import`, e a edição de fontes. **Nada nele conhece uma
@@ -59,7 +60,7 @@ com falso positivo leva alguém a apagar código vivo, então isso não é negoc
 
 - **Unitários** junto de cada módulo (parser, resolver, grafo, baseline, config).
 - **Fixtures** em `crates/prunr/tests/fixtures/<caso>/`: um mini projeto CommonJS por comportamento, com
-  `package.json`, `prunr.json` e a saída esperada escrita no próprio teste. Um
+  `package.json`, `sugomi.json` e a saída esperada escrita no próprio teste. Um
   comportamento novo do grafo começa por uma fixture nova.
 - **Teste de aceite** contra um projeto CommonJS real de referência, rodado localmente (privado,
   fora do CI).

@@ -1,9 +1,13 @@
 # Configuration
 
-Create a `prunr.json` at the project root (`prunr init` generates a first one, from
-`package.json`) and run `prunr check` there.
+Create a `sugomi.json` at the project root (`sugomi dead init` generates a first one, from
+`package.json`) and run `sugomi dead` there.
 
-Coming from Knip, `prunr init` translates its config (`knip.json`, `knip.jsonc`, `knip.ts`,
+The config of `sugomi dead` is the `dead` section of `sugomi.json`: every key in this guide
+(`entries`, `rules`, `ignore`...) goes inside it. The other commands will have sections of their
+own.
+
+Coming from Knip, `sugomi dead init` translates its config (`knip.json`, `knip.jsonc`, `knip.ts`,
 `knip.config.ts`... or the `knip` key of `package.json`, read without being executed):
 
 - `entry` becomes `entries.production`, or `entries.test` when the pattern is a test one
@@ -24,26 +28,28 @@ Coming from Knip, `prunr init` translates its config (`knip.json`, `knip.jsonc`,
 
 What has no equivalent (`project`, other plugin options, an issue type with no
 matching finding or with a severity that is not a string, the `rules` inside a `workspaces`
-package) is listed after `created prunr.json from knip.json`, for you to decide: prunr reads
-every source file, and a file that is unused on purpose needs a `// prunr-ignore-file`. See
+package) is listed after `created sugomi.json from knip.json`, for you to decide: prunr reads
+every source file, and a file that is unused on purpose needs a `// sugomi-ignore-file`. See
 [Migrating from Knip](migrating-from-knip.md).
 
 ```json
 {
-  "$schema": "https://unpkg.com/@prunr/prunr/schema.json",
-  "entries": {
-    "production": ["src/index.js", "bin/cli.js"],
-    "test": ["test/**", "**/*.test.js"]
-  },
-  "dependencies": {
-    "ignore": ["eslint-plugin-import"]
-  },
-  "ignore": ["src/generated/**"],
-  "rules": {
-    "unused-class-member": "warn",
-    "circular-import": "off"
-  },
-  "baseline": ".prunr-baseline.json"
+  "$schema": "https://unpkg.com/sugomi/schema.json",
+  "dead": {
+    "entries": {
+      "production": ["src/index.js", "bin/cli.js"],
+      "test": ["test/**", "**/*.test.js"]
+    },
+    "dependencies": {
+      "ignore": ["eslint-plugin-import"]
+    },
+    "ignore": ["src/generated/**"],
+    "rules": {
+      "unused-class-member": "warn",
+      "circular-import": "off"
+    },
+    "baseline": ".prunr-baseline.json"
+  }
 }
 ```
 
@@ -59,7 +65,7 @@ every source file, and a file that is unused on purpose needs a `// prunr-ignore
 | `ignore` | no | Paths or globs of files whose findings are never reported (generated code, vendored files). They stay in the graph: what they use is still used. A dependency finding is never ignored by this key, and a `circular-import` only when every file of the cycle is in it. For a single export or file, prefer a comment ([Ignoring in code](ignore.md)). |
 | `testSupport` | no | Paths or globs of test code that is not an entry: mocks, fakes and in-memory implementations kept next to production code (`["**/*.in-memory.ts", "**/mocks/**"]`). What tests use of them is not reported, unlike production code only tests use (`only tests use it`); what no test uses either is still `unused-file` or `unused-export`. A file that, besides the tests, only this code uses (a mock's helper) is support code too. It also works inside `workspaces`. |
 | `rules` | no | The severity of each kind of finding, as in `{ "unused-class-member": "warn", "circular-import": "off" }`: `error` reports and fails the check, `warn` reports without failing, `off` does not report. The kinds left out keep their own (`unresolved-require` and `unparsed-file` are warnings, the rest are errors), and `error` also turns those two warnings into errors. `namespace-export` is off by default: `error` or `warn` turn it on. An unknown kind is an error. The names are in [Findings](checks.md). |
-| `exports.reportUsedInFile` | no | `true` reports as `unused-export` (or `unused-type`) an export only its own file uses (`export const a = 1; f(a)`): the value is used, the `export` is not. Off by default. `prunr fix` leaves these alone: removing the export would remove what the file uses. |
+| `exports.reportUsedInFile` | no | `true` reports as `unused-export` (or `unused-type`) an export only its own file uses (`export const a = 1; f(a)`): the value is used, the `export` is not. Off by default. `sugomi dead fix` leaves these alone: removing the export would remove what the file uses. |
 | `workspaces` | no | Options of a package of the monorepo, by its folder: `{ "packages/api": { "entries": { "production": ["src/main.ts"] }, "ignore": ["src/gen/**"], "dependencies": { "ignore": ["pg-native"] } } }`. The paths are relative to the folder, and the ignored dependencies apply only in that package. A folder that is not a package of the repository is an error. See [Monorepos](monorepos.md). |
 | `baseline` | no | Baseline file, relative to the root. See [CI and legacy code](ci.md#adopting-on-legacy-code). |
 
@@ -76,7 +82,7 @@ typo does not pass silently.
 ### The files they run
 
 The file a script runs with `node`, `tsx`, `ts-node`, `bun`, `nodemon`, `babel-node`, `vite-node`
-or `jiti` is an entry, without listing it in `prunr.json`:
+or `jiti` is an entry, without listing it in `sugomi.json`:
 
 ```json
 {
@@ -119,4 +125,4 @@ with no declared package (`docker`, `git`) is not `missing-dependency`.
 |---|---|
 | `0` | No findings, or only warnings. |
 | `1` | There are new findings, or stale entries in the baseline. |
-| `2` | The command could not run: `prunr.json` missing or invalid, `package.json` invalid or an unknown argument. A file with a syntax error does not stop the check (see `unparsed-file` in [Findings](checks.md)). |
+| `2` | The command could not run: `sugomi.json` missing or invalid, `package.json` invalid or an unknown argument. A file with a syntax error does not stop the check (see `unparsed-file` in [Findings](checks.md)). |

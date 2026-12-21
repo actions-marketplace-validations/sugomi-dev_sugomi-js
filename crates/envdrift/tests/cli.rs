@@ -1,7 +1,6 @@
 //! `envdrift` run against the projects in `tests/fixtures/`, one per kind of project.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -96,7 +95,7 @@ fn aliases_shadowing_writes_and_ignored_files_are_handled_and_a_broken_file_is_s
         "No drift: the 2 variables of .env.sample are the ones the code reads.\n"
     );
     assert!(
-        err.starts_with("envdrift: skipped src/broken.js, which does not parse: "),
+        err.starts_with("sugomi env: skipped src/broken.js, which does not parse: "),
         "{err}"
     );
     assert_eq!(code, 0);
@@ -168,13 +167,13 @@ fn without_an_example_it_says_where_it_looked() {
     assert_eq!(out, "");
     assert_eq!(
         err,
-        "envdrift: no example of the environment here: looked for .env.example, .env.sample \
+        "sugomi env: no example of the environment here: looked for .env.example, .env.sample \
          and .env.template; name another with --example <file>\n"
     );
     assert_eq!(code, 2);
     let (code, _, err) = run(dir.path(), &["--example", "config/.env.example"]);
     assert!(
-        err.starts_with("envdrift: cannot read config/.env.example: "),
+        err.starts_with("sugomi env: cannot read config/.env.example: "),
         "{err}"
     );
     assert_eq!(code, 2);
@@ -182,7 +181,12 @@ fn without_an_example_it_says_where_it_looked() {
 
 #[test]
 fn a_wrong_argument_prints_the_usage() {
-    for args in [&["--nope"][..], &["--example"], &["--json", "--github"]] {
+    for args in [
+        &["--nope"][..],
+        &["--example"],
+        &["--json", "--github"],
+        &["--version"],
+    ] {
         let (code, out, err) = run(&fixture("esm-vite"), args);
         assert_eq!(out, "");
         assert_eq!(err, format!("{}\n", envdrift::cli::USAGE));
@@ -191,25 +195,10 @@ fn a_wrong_argument_prints_the_usage() {
 }
 
 #[test]
-fn help_and_version() {
+fn help() {
     let (code, out, _) = run(&fixture("esm-vite"), &["--help"]);
-    assert!(out.starts_with("envdrift finds"), "{out}");
+    assert!(out.starts_with("sugomi env finds"), "{out}");
     assert!(out.contains(envdrift::cli::USAGE));
+    assert!(envdrift::cli::USAGE.starts_with("usage: sugomi env "));
     assert_eq!(code, 0);
-    let (code, out, _) = run(&fixture("esm-vite"), &["--version"]);
-    assert_eq!(out, format!("envdrift {}\n", env!("CARGO_PKG_VERSION")));
-    assert_eq!(code, 0);
-}
-
-#[test]
-fn the_binary_runs_in_the_current_directory() {
-    let output = Command::new(env!("CARGO_BIN_EXE_envdrift"))
-        .current_dir(fixture("commonjs-api"))
-        .env("NO_COLOR", "1")
-        .output()
-        .unwrap();
-    let out = String::from_utf8(output.stdout).unwrap();
-    assert!(out.starts_with("Missing from .env.example"), "{out}");
-    assert!(!out.contains('\x1b'));
-    assert_eq!(output.status.code(), Some(1));
 }

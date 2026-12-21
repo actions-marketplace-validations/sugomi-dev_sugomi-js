@@ -1183,10 +1183,23 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 
 [[package]]
+name = "sugomi"
+version = "0.12.0"
+dependencies = [
+ "envdrift",
+ "modmap",
+ "prunr",
+ "serde_json",
+ "sugomi-core",
+ "tempfile",
+]
+
+[[package]]
 name = "sugomi-core"
 version = "0.0.0"
 dependencies = [
  "dunce",
+ "globset",
  "ignore",
  "nodejs-built-in-modules",
  "oxc_allocator",
@@ -1196,6 +1209,7 @@ dependencies = [
  "oxc_semantic",
  "oxc_span",
  "rayon",
+ "serde_json",
  "tempfile",
 ]
 

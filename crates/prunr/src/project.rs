@@ -776,7 +776,7 @@ impl Project {
     }
 
     /// `load`, with plugins turned off or on by name, or given options (the `plugins` of
-    /// `prunr.json`).
+    /// `sugomi.json`).
     pub fn load_with(root: &Path, plugins: &crate::config::Plugins) -> Result<Self, ProjectError> {
         let root = sugomi_core::resolve::canonical(root);
         // The repository's files, walked once: the packages, the plugins and the sources come
@@ -784,7 +784,7 @@ impl Project {
         let walked = sugomi_core::walk::files(&root);
         let tracked = tracked(&root);
         let dirs: Vec<String> = std::iter::once(String::new())
-            .chain(crate::workspaces::discover(&root, &walked))
+            .chain(sugomi_core::workspaces::discover(&root, &walked))
             .collect();
         let manifests = dirs
             .iter()

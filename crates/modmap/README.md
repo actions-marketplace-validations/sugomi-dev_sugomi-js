@@ -4,7 +4,7 @@
 modmap reads every `require()` and `import`, and keeps the diagram between two markers of your
 README up to date. GitHub renders it, and a pull request whose diagram is stale fails.
 
-<!-- modmap:start tests/fixtures/commonjs-api -->
+<!-- sugomi:map:start tests/fixtures/commonjs-api -->
 ```mermaid
 flowchart LR
   subgraph s0["src"]
@@ -38,7 +38,7 @@ flowchart LR
   class n1,n2 cycle
   linkStyle 1,2 stroke:#cf222e,stroke-width:2px
 ```
-<!-- modmap:end -->
+<!-- sugomi:map:end -->
 
 <sub>The diagram of [`tests/fixtures/commonjs-api/`](tests/fixtures/commonjs-api/), drawn by
 modmap. The red ones are a cycle: `db/index.js` and `db/models.js` import each other.</sub>
@@ -62,14 +62,14 @@ Write the two markers where the diagram goes, in any Markdown file, on lines of 
 ```md
 ## Modules
 
-<!-- modmap:start -->
-<!-- modmap:end -->
+<!-- sugomi:map:start -->
+<!-- sugomi:map:end -->
 ```
 
 Then run modmap in the root of the project. It draws every diagram of every Markdown file:
 
 ```console
-$ npx @sugomi-js/modmap
+$ npx sugomi map
 Updated README.md:3
 ```
 
@@ -80,8 +80,8 @@ Run it again whenever you like: it only writes a diagram that changed.
 The options of a diagram go in its start marker, as flags:
 
 ```md
-<!-- modmap:start src/api --depth 2 --exclude **/*.generated.ts -->
-<!-- modmap:end -->
+<!-- sugomi:map:start src/api --depth 2 --exclude **/*.generated.ts -->
+<!-- sugomi:map:end -->
 ```
 
 | Option | Default | |
@@ -96,7 +96,7 @@ The options of a diagram go in its start marker, as flags:
 
 So in a monorepo, `apps/web/README.md` with bare markers draws `apps/web`, and
 `docs/architecture.md` can draw the whole repository by folder with
-`<!-- modmap:start .. --depth 2 -->`.
+`<!-- sugomi:map:start .. --depth 2 -->`.
 
 ## What the diagram shows
 
@@ -118,13 +118,13 @@ a file that does not parse.
 ## Usage
 
 ```sh
-npx @sugomi-js/modmap                       # draw every diagram of every Markdown file
-npx @sugomi-js/modmap README.md             # only the diagrams of README.md
-npx @sugomi-js/modmap --check               # write nothing; exit 1 when one is stale
-npx @sugomi-js/modmap --print src --depth 1 # print a diagram, with the options of a marker
+npx sugomi map                       # draw every diagram of every Markdown file
+npx sugomi map README.md             # only the diagrams of README.md
+npx sugomi map --check               # write nothing; exit 1 when one is stale
+npx sugomi map --print src --depth 1 # print a diagram, with the options of a marker
 ```
 
-With no diagram in the Markdown files, `npx @sugomi-js/modmap` prints the one of the project and
+With no diagram in the Markdown files, `npx sugomi map` prints the one of the project and
 how to keep it.
 
 | Exit code | Meaning |
@@ -172,7 +172,7 @@ jobs:
 | `commit-message` | `docs: redraw the module diagrams` | |
 | `files` | every Markdown file | Only these Markdown files, separated by spaces |
 | `working-directory` | `.` | The root of the project |
-| `version` | `latest` | The version of `@sugomi-js/modmap` to run |
+| `version` | `latest` | The version of `sugomi` to run |
 
 A push with the workflow's `GITHUB_TOKEN` starts no other workflow, so the commit cannot loop.
 
