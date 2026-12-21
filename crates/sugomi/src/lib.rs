@@ -3,5 +3,9 @@
 
 pub mod affected;
 pub mod cli;
+pub mod decisions;
+pub mod doctor;
+pub mod explain;
 pub mod mcp;
+pub mod rules;
 pub mod schema;

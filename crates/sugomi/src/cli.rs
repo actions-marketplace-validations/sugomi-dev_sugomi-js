@@ -10,8 +10,12 @@ require() and import, CommonJS and ESM alike, resolved as Node.js and TypeScript
 
 Commands:
   affected  the files and tests a change reaches through the imports
+  conventions  the structure, names, specs and calls the project's conventions ask for
   dead      the files, exports, types and dependencies nothing uses (prunr)
+  decisions the architecture decisions of sugomi.json, and the rules that keep them
+  doctor    whether the config of sugomi.json means what you think, and whether its rules bite
   env       the environment variables the code reads and .env.example does not document
+  explain   what a rule or a decision is for, what it governs and what it finds
   layers    the imports that go against the layers the project declares
   map       the module graph, as a Mermaid diagram kept in the docs
   mcp       the tools above for an agent, as an MCP server on stdio
@@ -37,7 +41,15 @@ pub fn run(
             0
         }
         [command, args @ ..] if command == "affected" => crate::affected::run(args, root, out, err),
+        [command, args @ ..] if command == "conventions" => {
+            conventions::cli::run(args, root, out, err)
+        }
         [command, args @ ..] if command == "dead" => prunr::cli::run(&dead(args), root, out, err),
+        [command, args @ ..] if command == "decisions" => {
+            crate::decisions::run(args, root, out, err)
+        }
+        [command, args @ ..] if command == "doctor" => crate::doctor::run(args, root, out, err),
+        [command, args @ ..] if command == "explain" => crate::explain::run(args, root, out, err),
         [command, args @ ..] if command == "env" => envdrift::cli::run(args, root, color, out, err),
         [command, args @ ..] if command == "layers" => layers::cli::run(args, root, out, err),
         [command, args @ ..] if command == "map" => modmap::cli::run(args, root, out, err),

@@ -105,6 +105,7 @@ fn initialize_agrees_on_a_version_and_teaches_the_agent_when_to_use_sugomi() {
         "why",
         "dead",
         "layers",
+        "conventions",
         "env",
         "map",
     ] {
@@ -169,6 +170,7 @@ fn every_tool_says_when_to_use_it_takes_an_object_and_only_reads() {
             "why",
             "dead",
             "layers",
+            "conventions",
             "env",
             "map"
         ]
@@ -384,9 +386,12 @@ fn layered() -> tempfile::TempDir {
     for (path, source) in [
         (
             "sugomi.json",
-            r#"{ "layers": {
+            r#"{ "decisions": [{ "id": "ADR-1", "title": "Secrets" }], "layers": {
                 "order": [["controller", "queue"], "service", "domain"],
-                "forbid": [{ "from": "controller", "to": "domain/secret.js", "reason": "the secret stays in services" }],
+                "forbid": [{ "id": "secret", "from": "controller", "to": "domain/secret.js", "why": "the secret stays in services", "decision": "ADR-1" }, { "id": "no-queue", "from": "service/new.js", "to": "queue" }],
+                "allow": [{ "id": "queue-alone", "from": "queue", "only": ["domain"] }],
+                "reaching": [{ "id": "deep", "from": "controller", "to": "domain/secret.js" }],
+                "cycles": [{ "id": "loops", "roots": "service" }],
                 "ignore": ["**/__mocks__/**"]
             } }"#,
         ),
@@ -429,7 +434,8 @@ fn layers_says_whether_a_file_may_import_another_and_why_not() {
             "from": "domain/invoice.js",
             "to": "service/user.js",
             "allowed": false,
-            "reason": "domain is below service in layers.order",
+            "rule": "order",
+            "why": "imports service/user.js, above it: domain is below service in layers.order",
             "fromLayer": "domain",
             "toLayer": "service"
         })
@@ -438,9 +444,22 @@ fn layers_says_whether_a_file_may_import_another_and_why_not() {
         answer(
             dir.path(),
             json!({"from": "controller/user.js", "to": "domain/secret.js"})
-        )["reason"],
+        )["why"],
         "the secret stays in services"
     );
+    assert_eq!(
+        answer(
+            dir.path(),
+            json!({"from": "queue/user.js", "to": "service/user.js"})
+        )["rule"],
+        "queue-alone"
+    );
+    let verdict = answer(
+        dir.path(),
+        json!({"from": "service/new.js", "to": "queue/user.js"}),
+    );
+    assert_eq!(verdict["rule"], "no-queue");
+    assert_eq!(verdict["why"], "imports queue/user.js");
     for (from, to) in [
         ("lib/a.js", "controller/user.js"),
         ("domain/__mocks__/a.js", "service/user.js"),
@@ -460,34 +479,45 @@ fn layers_of_one_file_is_what_it_may_import() {
             "file": "controller/new.js",
             "layer": "controller",
             "mayImport": ["controller", "queue", "service", "domain"],
-            "forbidden": [{"to": ["domain/secret.js"], "reason": "the secret stays in services"}]
+            "rules": [
+                {"id": "secret", "kind": "forbid", "paths": ["domain/secret.js"], "why": "the secret stays in services", "decision": "ADR-1"},
+                {"id": "deep", "kind": "reaching", "paths": ["domain/secret.js"]}
+            ]
         })
     );
     assert_eq!(
         answer(dir.path(), json!({"from": "service/new.js"})),
-        json!({"file": "service/new.js", "layer": "service", "mayImport": ["service", "domain"], "forbidden": []})
+        json!({"file": "service/new.js", "layer": "service", "mayImport": ["service", "domain"], "rules": [
+            {"id": "no-queue", "kind": "forbid", "paths": ["queue"]},
+            {"id": "loops", "kind": "cycles", "paths": ["service"]}
+        ]})
+    );
+    assert_eq!(
+        answer(dir.path(), json!({"from": "queue/new.js"}))["rules"],
+        json!([{"id": "queue-alone", "kind": "allow", "paths": ["domain"]}])
     );
     assert_eq!(
         answer(dir.path(), json!({"from": "lib/a.js"})),
-        json!({"file": "lib/a.js", "layer": null, "mayImport": [], "forbidden": []})
+        json!({"file": "lib/a.js", "layer": null, "mayImport": [], "rules": []})
     );
     // Ignored, the mock of a controller is not held to the rules of controllers.
     assert_eq!(
         answer(dir.path(), json!({"from": "controller/__mocks__/user.js"})),
-        json!({"file": "controller/__mocks__/user.js", "layer": null, "mayImport": [], "forbidden": []})
+        json!({"file": "controller/__mocks__/user.js", "layer": null, "mayImport": [], "rules": []})
     );
 }
 
 #[test]
-fn layers_without_a_file_lists_the_forbidden_imports() {
+fn layers_without_a_file_lists_the_findings() {
     let dir = layered();
     assert_eq!(
         answer(dir.path(), json!({})),
-        json!({"forbidden": [{
+        json!({"findings": [{
+            "rule": "order",
+            "level": "error",
             "file": "domain/user.js",
             "line": 2,
-            "imports": "service/user.js",
-            "reason": "domain is below service in layers.order"
+            "message": "imports service/user.js, above it: domain is below service in layers.order"
         }]})
     );
 }
@@ -506,4 +536,36 @@ fn layers_without_its_section_or_with_to_alone_says_what_is_needed() {
     let (text, error) = call(layered().path(), "layers", json!({"to": "domain/user.js"}));
     assert!(error);
     assert_eq!(text, "from: the file that would import `to` is needed");
+}
+
+#[test]
+fn conventions_lists_what_breaks_a_convention_in_some_paths() {
+    let dir = tempfile::tempdir().unwrap();
+    for (path, source) in [
+        (
+            "sugomi.json",
+            r#"{ "conventions": { "rules": [{ "id": "readme", "type": "presence", "roots": "pkg/*", "require": ["README.md"] }] } }"#,
+        ),
+        ("pkg/a/index.js", ""),
+        ("pkg/b/index.js", ""),
+    ] {
+        let path = dir.path().join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, source).unwrap();
+    }
+    let (text, error) = call(dir.path(), "conventions", json!({"paths": ["./pkg/b", 1]}));
+    assert!(!error, "{text}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&text).unwrap(),
+        json!({"findings": [{"rule": "readme", "level": "error", "file": "pkg/b", "message": "misses README.md"}]})
+    );
+    let (text, error) = call(dir.path(), "conventions", json!({}));
+    assert!(!error);
+    assert_eq!(
+        serde_json::from_str::<Value>(&text).unwrap()["findings"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
 }

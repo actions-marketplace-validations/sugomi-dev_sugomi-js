@@ -67,11 +67,24 @@ pub fn list() -> Value {
             "The layers of the project, as the layers section of sugomi.json declares them. Use \
              it before you add an import, with from and to, to know whether the layers allow \
              it and why not; from may be a file you are about to create. With from alone it \
-             says the layer of a file and the layers it may import; without arguments it lists \
-             the imports that go against the layers. A file in no layer is not checked.",
+             says the layer of a file, the layers it may import and the rules that apply to it \
+             (forbid, allow, reaching, cycles); without arguments it lists the findings of \
+             sugomi layers. A file in no layer is not checked against the order.",
             json!({"type": "object", "properties": {
                 "from": {"type": "string", "description": "The file that imports, from the root of the project; it may not exist yet."},
                 "to": {"type": "string", "description": "The file it would import, from the root of the project."},
+            }}),
+        ),
+        (
+            "conventions",
+            "The conventions of the project that are not about imports, as the conventions \
+             section of sugomi.json declares them: the folders and files a directory may and \
+             must hold, the spec each unit needs, the name each file exports, the calls it \
+             must make, files that only forward another, and capabilities kept to some \
+             folders. Use it after you create, rename or move files, with the paths you \
+             touched, to see what breaks a convention and why.",
+            json!({"type": "object", "properties": {
+                "paths": {"type": "array", "items": {"type": "string"}, "description": "Only the findings in these files or globs, from the root of the project."},
             }}),
         ),
         (
@@ -118,6 +131,7 @@ pub fn call(root: &Path, params: &Value) -> Result<Value, String> {
         "why" => why(root, arguments),
         "dead" => dead(root, arguments),
         "layers" => layers(root, arguments),
+        "conventions" => conventions(root, arguments),
         "env" => env(root, arguments),
         "map" => map(root, arguments),
         _ => return Err(format!("no tool {name}")),
@@ -233,16 +247,27 @@ fn layers(root: &Path, arguments: &Value) -> Answer {
     let layers = layers::config::Layers::load(root)?;
     let Some(to) = to else {
         let allowance = layers::check::allowance(&layers, &from);
-        let forbidden: Vec<Value> = allowance
-            .forbidden
+        let rules: Vec<Value> = allowance
+            .rules
             .iter()
-            .map(|(to, reason)| json!({"to": to, "reason": reason}))
+            .map(|applying| {
+                let rule = applying.rule;
+                let mut rule_json =
+                    json!({"id": rule.id, "kind": applying.kind, "paths": applying.paths});
+                if let Some(why) = &rule.why {
+                    rule_json["why"] = json!(why);
+                }
+                if let Some(decision) = &rule.decision {
+                    rule_json["decision"] = json!(decision);
+                }
+                rule_json
+            })
             .collect();
         return Ok(json!({
             "file": from,
             "layer": allowance.layer,
             "mayImport": allowance.may_import,
-            "forbidden": forbidden,
+            "rules": rules,
         })
         .to_string());
     };
@@ -254,11 +279,22 @@ fn layers(root: &Path, arguments: &Value) -> Answer {
         "fromLayer": layer(&from),
         "toLayer": layer(&to),
     });
-    if let Some(reason) = layers::check::reason(&layers, &from, &to) {
+    if let Some((rule, why)) = layers::check::verdict(&layers, &from, &to) {
         verdict["allowed"] = json!(false);
-        verdict["reason"] = json!(reason);
+        verdict["rule"] = json!(rule);
+        verdict["why"] = json!(why);
     }
     Ok(verdict.to_string())
+}
+
+fn conventions(root: &Path, arguments: &Value) -> Answer {
+    let mut args = vec!["--json".to_string()];
+    for path in arguments["paths"].as_array().into_iter().flatten() {
+        if let Some(path) = path.as_str() {
+            args.extend(["--paths".to_string(), normalize(path)]);
+        }
+    }
+    command(&mut |out, err| conventions::cli::run(&args, root, out, err))
 }
 
 fn env(root: &Path, arguments: &Value) -> Answer {
