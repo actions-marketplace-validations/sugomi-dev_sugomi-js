@@ -1,0 +1,98 @@
+# sugomi layers
+
+Finds the imports that go against the layers of a JavaScript or TypeScript project. It reads the
+same module graph as the other sugomi commands: `require()` and `import`, resolved as Node.js and
+TypeScript do.
+
+Declare the layers in the `layers` section of `sugomi.json`:
+
+```json
+{
+  "decisions": [
+    { "id": "ADR-3", "title": "The domain has no I/O", "why": "it is tested without mocks" }
+  ],
+  "layers": {
+    "order": [
+      ["cronJobs", "scripts"],
+      ["controller", "queue/consumers"],
+      ["service", "queue"],
+      ["repository", "external-services"],
+      "domain",
+      ["utils", "config"]
+    ],
+    "forbid": [
+      {
+        "id": "controller-via-service",
+        "from": "controller",
+        "to": "repository",
+        "why": "a controller goes through a service"
+      },
+      {
+        "id": "domain-no-io",
+        "from": "domain",
+        "to": "utils/logger.js",
+        "packages": ["axios", "fs"],
+        "exceptFrom": ["domain/invoice/statusTransition.js"],
+        "decision": "ADR-3"
+      }
+    ],
+    "allow": [{ "id": "utils-stand-alone", "from": "utils", "only": [], "packages": ["dayjs"] }],
+    "reaching": [{ "id": "cron-not-db", "from": "cronJobs", "to": "repository", "level": "warn" }],
+    "cycles": [{ "id": "no-loops", "roots": "service" }],
+    "ignore": ["**/__mocks__/**"]
+  }
+}
+```
+
+- **`order`** lists the layers from the top down. A file imports the layers below its own, never
+  one above. A list puts layers side by side, free to import each other.
+  - A layer is a folder, a file or a glob.
+  - A file belongs to the most specific layer that holds it: `queue/consumers` wins over `queue`.
+  - A file in no layer is not checked against the order.
+  - A layer that holds no file is an error, which catches a misspelled folder.
+- **`forbid`** lists imports the project forbids. They can be imports of files (`to`) or of
+  packages (`packages`, where `axios` holds `axios/lib/x` and `fs` is `node:fs`).
+  - `exceptFrom` leaves out importers, and `exceptTo` leaves out imported files.
+  - A forbid rule wins over the order, so an import is reported once.
+- **`allow`** lists what alone the files of `from` may import: the files of `only` and of
+  `from`. When `packages` is given, only those packages are allowed too.
+- **`reaching`** lists files that `from` may not reach through other files. The finding shows the
+  chain. A direct import is left to `forbid`.
+- **`cycles`** lists folders where no file may sit on an import loop. Each file of a loop is
+  reported with its shortest loop.
+- `forbid`, `allow` and `reaching` take `whenDeclaring` and `whenNotDeclaring`: the directives
+  a file of `from` must open with (any of them) and may not. Two files of one folder can sit on
+  opposite sides of a boundary that a directive draws, as React's `"use client"` does:
+
+  ```json
+  { "id": "a-client-component-never-reaches-the-database", "from": "app",
+    "to": "src/db", "whenDeclaring": ["use client"] }
+  ```
+- **`ignore`** lists files that are neither checked nor counted as imported.
+
+Every rule takes the same four fields:
+
+| Field | Meaning | Default |
+|---|---|---|
+| `id` | the rule's name in the report | `forbid[0]` and so on |
+| `level` | `error`, `warn` or `off` | `error` |
+| `why` | the reason the report shows | none |
+| `decision` | the decision of `decisions` the rule keeps | none |
+
+Every import counts, including imports of types only: `import type` and the `import("./x")` of a
+JSDoc type. A rule with `"includeTypeOnly": false` leaves type-only imports out.
+
+```sh
+sugomi layers                    # file:line imports target (rule, decision), and each rule's why
+sugomi layers --json             # { "findings": [{ "rule", "level", "file", "line", "message", "why", "decision" }] }
+sugomi layers --github           # GitHub Actions annotations
+sugomi layers --summary          # the count of findings by rule
+sugomi layers --level error      # only the errors (or warn)
+sugomi layers --paths 'src/**'   # only the findings in these files
+sugomi layers --since main       # only the findings in the files changed since a git ref
+```
+
+The filters change what is shown, never the exit code. The exit code is:
+- 0 without errors (warnings alone pass);
+- 1 with errors;
+- 2 when the command itself fails.

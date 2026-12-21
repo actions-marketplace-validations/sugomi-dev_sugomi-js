@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 fn serve(root: &Path, messages: &[Value]) -> Vec<Value> {
     let input: String = messages.iter().map(|m| format!("{m}\n")).collect();
     let mut output = Vec::new();
-    sugomi::mcp::serve(root, &mut input.as_bytes(), &mut output);
+    sugomi::mcp::serve(root, None, &mut input.as_bytes(), &mut output);
     String::from_utf8(output)
         .unwrap()
         .lines()
@@ -104,6 +104,8 @@ fn initialize_agrees_on_a_version_and_teaches_the_agent_when_to_use_sugomi() {
         "affected",
         "why",
         "dead",
+        "layers",
+        "conventions",
         "env",
         "map",
     ] {
@@ -147,7 +149,12 @@ fn notifications_get_no_answer_and_wrong_messages_get_a_json_rpc_error() {
         ]
     );
     let mut output = Vec::new();
-    sugomi::mcp::serve(dir.path(), &mut "not json\n\n".as_bytes(), &mut output);
+    sugomi::mcp::serve(
+        dir.path(),
+        None,
+        &mut "not json\n\n".as_bytes(),
+        &mut output,
+    );
     let response: Value = serde_json::from_slice(&output).unwrap();
     assert_eq!(response["error"]["code"], -32700);
     assert_eq!(response["id"], Value::Null);
@@ -167,6 +174,13 @@ fn every_tool_says_when_to_use_it_takes_an_object_and_only_reads() {
             "affected",
             "why",
             "dead",
+            "layers",
+            "conventions",
+            "describe",
+            "scaffold",
+            "check",
+            "impact",
+            "decisions",
             "env",
             "map"
         ]
@@ -337,8 +351,19 @@ fn sugomi_mcp_serves_on_stdio_until_its_input_ends() {
     assert_eq!((code, out.len()), (2, 0));
     assert_eq!(err, format!("{}\n", sugomi::mcp::USAGE));
 
+    // In a container, the agent names files by their path on the host.
+    let host = if cfg!(windows) {
+        "C:\\host\\repo"
+    } else {
+        "/host/repo"
+    };
+    let file = if cfg!(windows) {
+        "C:\\host\\repo\\src\\db.js"
+    } else {
+        "/host/repo/src/db.js"
+    };
     let mut child = Command::new(env!("CARGO_BIN_EXE_sugomi"))
-        .arg("mcp")
+        .args(["mcp", "--host", host])
         .current_dir(dir.path())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -348,7 +373,7 @@ fn sugomi_mcp_serves_on_stdio_until_its_input_ends() {
     writeln!(
         stdin,
         "{}",
-        json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "importers", "arguments": {"file": "src/db.js"}}})
+        json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "importers", "arguments": {"file": file, "n": 1}}})
     )
     .unwrap();
     drop(stdin);
@@ -374,4 +399,258 @@ fn help_says_how_to_add_it_to_an_agent() {
         "{out}"
     );
     assert!(out.ends_with(&format!("{}\n", sugomi::mcp::USAGE)), "{out}");
+}
+
+/// A project with layers: controller above service above domain, and a rule.
+fn layered() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    for (path, source) in [
+        (
+            "sugomi.json",
+            r#"{ "decisions": [{ "id": "ADR-1", "title": "Secrets" }], "layers": {
+                "order": [["controller", "queue"], "service", "domain"],
+                "forbid": [{ "id": "secret", "from": "controller", "to": "domain/secret.js", "why": "the secret stays in services", "decision": "ADR-1" }, { "id": "no-queue", "from": "service/new.js", "to": "queue" }],
+                "allow": [{ "id": "queue-alone", "from": "queue", "only": ["domain"] }],
+                "reaching": [{ "id": "deep", "from": "controller", "to": "domain/secret.js" }],
+                "cycles": [{ "id": "loops", "roots": "service" }],
+                "ignore": ["**/__mocks__/**"]
+            } }"#,
+        ),
+        ("controller/user.js", "require('../service/user');"),
+        ("queue/user.js", ""),
+        ("service/user.js", "require('../domain/user');"),
+        ("domain/user.js", "\nrequire('../service/user');"),
+        ("domain/secret.js", ""),
+    ] {
+        let path = dir.path().join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, source).unwrap();
+    }
+    dir
+}
+
+fn answer(root: &Path, arguments: Value) -> Value {
+    let (text, error) = call(root, "layers", arguments);
+    assert!(!error, "{text}");
+    serde_json::from_str(&text).unwrap()
+}
+
+#[test]
+fn layers_says_whether_a_file_may_import_another_and_why_not() {
+    let dir = layered();
+    assert_eq!(
+        answer(
+            dir.path(),
+            json!({"from": "controller/user.js", "to": "./domain/user.js"})
+        ),
+        json!({"from": "controller/user.js", "to": "domain/user.js", "allowed": true, "fromLayer": "controller", "toLayer": "domain"})
+    );
+    // A file not written yet is in the layer of its folder.
+    assert_eq!(
+        answer(
+            dir.path(),
+            json!({"from": "domain/invoice.js", "to": "service/user.js"})
+        ),
+        json!({
+            "from": "domain/invoice.js",
+            "to": "service/user.js",
+            "allowed": false,
+            "rule": "order",
+            "why": "imports service/user.js, above it: domain is below service in layers.order",
+            "fromLayer": "domain",
+            "toLayer": "service"
+        })
+    );
+    assert_eq!(
+        answer(
+            dir.path(),
+            json!({"from": "controller/user.js", "to": "domain/secret.js"})
+        )["why"],
+        "the secret stays in services"
+    );
+    assert_eq!(
+        answer(
+            dir.path(),
+            json!({"from": "queue/user.js", "to": "service/user.js"})
+        )["rule"],
+        "queue-alone"
+    );
+    let verdict = answer(
+        dir.path(),
+        json!({"from": "service/new.js", "to": "queue/user.js"}),
+    );
+    assert_eq!(verdict["rule"], "no-queue");
+    assert_eq!(verdict["why"], "imports queue/user.js");
+    for (from, to) in [
+        ("lib/a.js", "controller/user.js"),
+        ("domain/__mocks__/a.js", "service/user.js"),
+    ] {
+        let verdict = answer(dir.path(), json!({"from": from, "to": to}));
+        assert_eq!(verdict["allowed"], true, "{from}");
+        assert_eq!(verdict["fromLayer"], Value::Null, "{from}");
+    }
+}
+
+#[test]
+fn layers_of_one_file_is_what_it_may_import() {
+    let dir = layered();
+    assert_eq!(
+        answer(dir.path(), json!({"from": "controller/new.js"})),
+        json!({
+            "file": "controller/new.js",
+            "layer": "controller",
+            "mayImport": ["controller", "queue", "service", "domain"],
+            "rules": [
+                {"id": "secret", "kind": "forbid", "paths": ["domain/secret.js"], "why": "the secret stays in services", "decision": "ADR-1"},
+                {"id": "deep", "kind": "reaching", "paths": ["domain/secret.js"]}
+            ]
+        })
+    );
+    assert_eq!(
+        answer(dir.path(), json!({"from": "service/new.js"})),
+        json!({"file": "service/new.js", "layer": "service", "mayImport": ["service", "domain"], "rules": [
+            {"id": "no-queue", "kind": "forbid", "paths": ["queue"]},
+            {"id": "loops", "kind": "cycles", "paths": ["service"]}
+        ]})
+    );
+    assert_eq!(
+        answer(dir.path(), json!({"from": "queue/new.js"}))["rules"],
+        json!([{"id": "queue-alone", "kind": "allow", "paths": ["domain"]}])
+    );
+    assert_eq!(
+        answer(dir.path(), json!({"from": "lib/a.js"})),
+        json!({"file": "lib/a.js", "layer": null, "mayImport": [], "rules": []})
+    );
+    // Ignored, the mock of a controller is not held to the rules of controllers.
+    assert_eq!(
+        answer(dir.path(), json!({"from": "controller/__mocks__/user.js"})),
+        json!({"file": "controller/__mocks__/user.js", "layer": null, "mayImport": [], "rules": []})
+    );
+}
+
+#[test]
+fn layers_without_a_file_lists_the_findings() {
+    let dir = layered();
+    assert_eq!(
+        answer(dir.path(), json!({})),
+        json!({"findings": [{
+            "rule": "order",
+            "level": "error",
+            "file": "domain/user.js",
+            "line": 2,
+            "message": "imports service/user.js, above it: domain is below service in layers.order"
+        }]})
+    );
+}
+
+#[test]
+fn layers_without_its_section_or_with_to_alone_says_what_is_needed() {
+    let (text, error) = call(project().path(), "layers", json!({"from": "src/db.js"}));
+    assert!(error);
+    assert!(
+        text.contains("sugomi.json has no `layers` section"),
+        "{text}"
+    );
+    let (text, error) = call(project().path(), "layers", json!({}));
+    assert!(error);
+    assert!(text.contains("no `layers` section"), "{text}");
+    let (text, error) = call(layered().path(), "layers", json!({"to": "domain/user.js"}));
+    assert!(error);
+    assert_eq!(text, "from: the file that would import `to` is needed");
+}
+
+#[test]
+fn conventions_lists_what_breaks_a_convention_in_some_paths() {
+    let dir = tempfile::tempdir().unwrap();
+    for (path, source) in [
+        (
+            "sugomi.json",
+            r#"{ "conventions": { "rules": [{ "id": "readme", "type": "presence", "roots": "pkg/*", "require": ["README.md"] }] } }"#,
+        ),
+        ("pkg/a/index.js", ""),
+        ("pkg/b/index.js", ""),
+    ] {
+        let path = dir.path().join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, source).unwrap();
+    }
+    let (text, error) = call(dir.path(), "conventions", json!({"paths": ["./pkg/b", 1]}));
+    assert!(!error, "{text}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&text).unwrap(),
+        json!({"findings": [{"rule": "readme", "level": "error", "file": "pkg/b", "message": "misses README.md"}]})
+    );
+    let (text, error) = call(dir.path(), "conventions", json!({}));
+    assert!(!error);
+    assert_eq!(
+        serde_json::from_str::<Value>(&text).unwrap()["findings"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+}
+
+#[test]
+fn describe_scaffold_check_and_decisions_answer_before_the_agent_writes() {
+    let dir = layered();
+    let root = dir.path();
+    let (text, error) = call(root, "describe", json!({"path": "./controller/new.js"}));
+    assert!(!error, "{text}");
+    let described: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(described["rules"][0]["id"], "secret");
+    assert_eq!(described["rules"][0]["decision"]["title"], "Secrets");
+    let (text, error) = call(root, "scaffold", json!({"path": "service/new.js"}));
+    assert!(!error, "{text}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&text).unwrap()["path"],
+        "service/new.js"
+    );
+    let (text, error) = call(root, "describe", json!({}));
+    assert_eq!(
+        (text.as_str(), error),
+        ("path: a path from the root of the project is needed", true)
+    );
+    let (text, error) = call(
+        root,
+        "check",
+        json!({"file": "controller/user.js", "text": "require('../domain/secret');"}),
+    );
+    assert!(!error, "{text}");
+    let findings: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(findings["findings"][0]["rule"], "secret");
+    let (text, _) = call(root, "check", json!({"file": "controller/user.js"}));
+    assert_eq!(text, "{\"findings\":[]}");
+    let (text, _) = call(root, "check", json!({}));
+    assert!(text.contains("\"rule\":\"order\""), "{text}");
+    let (text, error) = call(root, "decisions", json!({"id": "ADR-1"}));
+    assert!(!error, "{text}");
+    assert_eq!(serde_json::from_str::<Value>(&text).unwrap()["id"], "ADR-1");
+    let (text, _) = call(root, "decisions", json!({}));
+    assert!(
+        text.starts_with("{\"decisions\":[{\"id\":\"ADR-1\""),
+        "{text}"
+    );
+}
+
+#[test]
+fn impact_says_what_a_move_would_change_before_the_agent_moves() {
+    let dir = layered();
+    let root = dir.path();
+    let (text, error) = call(
+        root,
+        "impact",
+        json!({"path": "./domain/secret.js", "to": "service/secret.js"}),
+    );
+    assert!(!error, "{text}");
+    let impact: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(impact["moves"][0]["to"], "service/secret.js");
+    let (text, error) = call(root, "impact", json!({"path": "domain/secret.js"}));
+    assert_eq!(
+        (text.as_str(), error),
+        (
+            "path and to: paths from the root of the project are needed",
+            true
+        )
+    );
 }

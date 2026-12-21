@@ -14,10 +14,19 @@ pub struct Module {
     /// The sources it imports, and whether only for types: an import of the same source that
     /// also brings values makes it `false`.
     pub imports: BTreeMap<String, bool>,
+    /// The first line that imports each of those sources.
+    pub lines: BTreeMap<String, u32>,
     /// The packages it imports, by name.
     pub packages: BTreeSet<String>,
+    /// The first line that imports each of those packages, and of each builtin module (as
+    /// `node:fs`, however it is written), and whether only for types.
+    pub package_imports: BTreeMap<String, (u32, bool)>,
     /// The specifiers of the files it imports that do not exist, as written.
     pub unresolved: Vec<String>,
+    /// The directives it opens with: `use client`, `use strict`.
+    pub directives: BTreeSet<String>,
+    /// Whether it imports a module named only at runtime: `import(name)`, `require(name)`.
+    pub opaque: bool,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -33,13 +42,29 @@ impl Graph {
     /// declaration files, `node_modules` and what the ignore files leave out. An import of a
     /// file that is no source under `root` (JSON, a file above it) and of a builtin is left out.
     pub fn load(root: &Path) -> Self {
+        Self::load_with(root, &[])
+    }
+
+    /// The graph of the sources under `root`, as it would be with each of `planted` (a path
+    /// relative to the root, and its text) written: what a hook asks before the write lands.
+    pub fn load_with(root: &Path, planted: &[(String, String)]) -> Self {
         let root = canonical(root);
-        let walked = crate::walk::files(&root);
+        let mut walked = crate::walk::files(&root);
+        for (name, _) in planted {
+            let path = root.join(name);
+            if !walked.contains(&path) {
+                walked.push(path);
+            }
+        }
         let sources: BTreeMap<PathBuf, String> = walked
             .iter()
             .filter(|path| is_source(path))
             .map(|path| {
-                let path = canonical(path);
+                // A planted file need not exist yet, and its folder neither.
+                let path = match path.exists() {
+                    true => canonical(path),
+                    false => path.clone(),
+                };
                 let name = path
                     .strip_prefix(&root)
                     .expect("walked files are under the root")
@@ -53,16 +78,28 @@ impl Graph {
         let read: Vec<(String, Result<Module, String>)> = sources
             .par_iter()
             .map(|(path, name)| {
-                let source = std::fs::read_to_string(path).unwrap_or_default();
-                let imports = crate::parse::parse(&source, path, |_, semantic| {
-                    crate::imports::imports(semantic)
+                let source = match planted.iter().find(|(planted, _)| planted == name) {
+                    Some((_, text)) => text.clone(),
+                    None => std::fs::read_to_string(path).unwrap_or_default(),
+                };
+                let imports = crate::parse::parse(&source, path, |program, semantic| {
+                    let directives = (program.directives.iter())
+                        .map(|directive| directive.directive.to_string())
+                        .collect();
+                    let opaque = crate::imports::opaque(semantic);
+                    (crate::imports::imports(semantic), directives, opaque)
                 });
-                let module = imports.map(|imports| {
-                    let mut module = Module::default();
+                let module = imports.map(|(imports, directives, opaque)| {
+                    let mut module = Module {
+                        directives,
+                        opaque,
+                        ..Module::default()
+                    };
                     for import in imports {
                         match resolver.resolve(path, &import.specifier) {
                             Target::File(file) => {
                                 if let Some(target) = sources.get(&file) {
+                                    module.lines.entry(target.clone()).or_insert(import.line);
                                     let type_only = module
                                         .imports
                                         .entry(target.clone())
@@ -71,9 +108,19 @@ impl Graph {
                                 }
                             }
                             Target::Package(package) => {
+                                let (_, type_only) = module
+                                    .package_imports
+                                    .entry(package.clone())
+                                    .or_insert((import.line, import.type_only));
+                                *type_only &= import.type_only;
                                 module.packages.insert(package);
                             }
-                            Target::Builtin => {}
+                            Target::Builtin => {
+                                module
+                                    .package_imports
+                                    .entry(crate::resolve::builtin_name(&import.specifier))
+                                    .or_insert((import.line, false));
+                            }
                             Target::Unresolved => module.unresolved.push(import.specifier),
                         }
                     }
@@ -115,6 +162,37 @@ mod tests {
     }
 
     #[test]
+    fn a_planted_text_stands_for_the_file_new_or_not() {
+        let dir = project(&[
+            ("src/a.ts", "import './b';"),
+            ("src/b.ts", ""),
+            ("src/c.ts", ""),
+        ]);
+        let planted = [
+            ("src/a.ts".to_string(), "import './c';".to_string()),
+            (
+                "src/new/d.ts".to_string(),
+                "import '../b';\nimport 'axios';".to_string(),
+            ),
+        ];
+        let graph = Graph::load_with(dir.path(), &planted);
+        let imports = |file: &str| {
+            graph.modules[file]
+                .imports
+                .keys()
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(imports("src/a.ts"), ["src/c.ts"]);
+        assert_eq!(imports("src/new/d.ts"), ["src/b.ts"]);
+        assert_eq!(
+            graph.modules["src/new/d.ts"].package_imports["axios"],
+            (2, false)
+        );
+        assert!(!dir.path().join("src/new").exists());
+    }
+
+    #[test]
     fn each_source_with_the_sources_and_packages_it_imports() {
         let dir = project(&[
             (
@@ -148,6 +226,46 @@ mod tests {
         );
         assert_eq!(db.packages, BTreeSet::from(["pg".to_string()]));
         assert!(graph.broken.is_empty());
+    }
+
+    #[test]
+    fn each_imported_source_has_the_first_line_that_imports_it() {
+        let dir = project(&[
+            (
+                "a.js",
+                "// a\nconst b = require('./b');\n/** @type {import('./c').C} */\nlet c;\nrequire('./b');",
+            ),
+            ("b.js", ""),
+            ("c.js", ""),
+        ]);
+        let graph = Graph::load(dir.path());
+        let a = &graph.modules["a.js"];
+        assert_eq!(
+            a.lines,
+            BTreeMap::from([("b.js".to_string(), 2), ("c.js".to_string(), 3)])
+        );
+        assert!(a.imports["c.js"], "a JSDoc import only brings types");
+    }
+
+    #[test]
+    fn each_package_has_the_first_line_that_imports_it_and_whether_only_for_types() {
+        let dir = project(&[(
+            "a.ts",
+            "import type { A } from 'axios';\nimport pg from 'pg';\nimport type { B } from 'pg';\n\
+             import { type C } from 'zod';\nimport { d } from 'zod';\nimport fs from 'fs';\n\
+             import 'node:path';",
+        )]);
+        let graph = Graph::load(dir.path());
+        assert_eq!(
+            graph.modules["a.ts"].package_imports,
+            BTreeMap::from([
+                ("axios".to_string(), (1, true)),
+                ("node:fs".to_string(), (6, false)),
+                ("node:path".to_string(), (7, false)),
+                ("pg".to_string(), (2, false)),
+                ("zod".to_string(), (4, false)),
+            ])
+        );
     }
 
     #[test]
