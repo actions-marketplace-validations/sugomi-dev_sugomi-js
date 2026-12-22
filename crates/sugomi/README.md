@@ -29,8 +29,10 @@ and TypeScript do: `tsconfig` `paths`, `package.json` `imports` and `exports`, `
 | `decisions`| the architecture decisions of `sugomi.json`, and the rules that keep them        |
 | `explain`  | what a rule or a decision is for, what it governs and what it finds now |
 | `layers`   | the imports that go against the layers the project declares ([layers](../layers/README.md)) |
+| `licenses` | the licenses of the dependencies that the `licenses` section forbids or does not allow (`--list` for all of them) |
 | `map`      | the module graph as a Mermaid diagram, kept up to date in your docs ([modmap](../modmap/README.md)) |
 | `mcp`      | the commands above for an AI agent, as an MCP server                             |
+| `metrics`  | the coupling of each module: who imports it, what it imports, how unstable it is ([below](#how-coupled-is-each-module-sugomi-metrics)) |
 | `schema`   | the JSON Schema of `sugomi.json`, the config file with a section per command     |
 
 `sugomi dead` alone checks the project; `sugomi dead fix`, `why`, `init`, `baseline` and `lsp`
@@ -137,7 +139,9 @@ a wrong call says how to make the right one.
 | `check`     | before or after a write: what it breaks, with the new text of the file          |
 | `decisions` | when a rule puzzles it: the decision behind it, and what was rejected            |
 | `env`       | when it reads a new environment variable: what `.env.example` is missing        |
+| `licenses`  | before it adds a dependency: the licenses the project forbids or does not allow, or with `list` every dependency's |
 | `map`       | for an overview of a folder: its module graph in Mermaid                        |
+| `metrics`   | before a refactor across folders: which modules many files depend on            |
 
 The tools only read. Each call reads the files on disk, so the answers follow the agent's own
 edits; a project of 17,000 files takes about half a second a call.
@@ -222,6 +226,59 @@ A module is the deepest folder the `roots` of a conventions rule hold, else the 
 importer. Another file's spec is counted apart (`specs-only`), and it withholds the "drawn
 elsewhere" verdict when it sits in the same module.
 
+## How coupled is each module? `sugomi metrics`
+
+```sh
+sugomi metrics                         # a row per file
+sugomi metrics src --depth 1           # a row per folder under src
+sugomi metrics --sort ca --json
+```
+
+It reports the same numbers as dependency-cruiser's `--metrics`, for each module:
+
+- **Ca**, afferent coupling: the files outside the module that import one of its files;
+- **Ce**, efferent coupling: the files outside the module that its files import;
+- **I**, instability: Ce / (Ca + Ce), and 0 when both are 0.
+
+A module with I near 0 is depended on and depends on little, so it is hard to change. A module
+with I near 1 is the opposite: it depends on others and nothing depends on it.
+
+A module is a file. With `--depth <n>`, it is a folder `<n>` levels below `<folder>`, as in
+`sugomi map --depth`. Every import between files of the project counts, type-only ones included;
+packages are not modules. Rows are sorted by I (or by `--sort ca|ce|i`), largest first, then by
+name. `--json` gives `{"modules": [{"module", "ca", "ce", "instability"}]}`.
+
+## Licenses of the dependencies: `sugomi licenses`
+
+`sugomi licenses` reads the license of each dependency of `package.json` from its own
+`package.json` in `node_modules`, in the project or in a folder above it, as Node finds it. It
+reports the licenses the `licenses` section forbids or does not allow:
+
+```json
+"licenses": {
+  "forbid": ["GPL-*", "AGPL-*"],
+  "allow": ["MIT", "ISC", "Apache-2.0", "BSD-*"],
+  "ignore": ["@acme/*"],
+  "includeDev": false
+}
+```
+
+- `forbid` and `allow` take SPDX ids or globs of them, and case is ignored.
+- When `allow` is given, a dependency that declares no license breaks it.
+- `ignore` leaves dependencies out, by name or glob, and `includeDev` checks the
+  `devDependencies` too.
+- A license is an SPDX expression:
+  - `MIT OR GPL-3.0-only` passes when one of the two does;
+  - `MIT AND GPL-3.0-only` passes only when both do;
+  - `GPL-2.0 WITH Classpath-exception-2.0` is judged as `GPL-2.0`.
+- An expression that does not parse is taken as one license, as written.
+- A dependency that is not installed is a warning.
+
+The findings are of `licenses-forbid`, `licenses-allow` and `licenses-not-installed`, on the
+package's folder (`node_modules/<name>`). They take the flags of every report (`--json`,
+`--github`, `--summary`, `--level`) and the baseline. `sugomi licenses --list [--json]` prints
+every dependency with its license and checks nothing.
+
 ## Governance: is every file some rule's responsibility?
 
 ```json
@@ -273,7 +330,13 @@ a `::notice` in `--github`).
 
 `sugomi baseline` is the other kind of exception: *this repository has this debt today*. It
 writes `sugomi.baseline.json`, every finding of now by rule and file, which the checks and the
-hooks then leave out, saying how many they accepted and how many no longer occur.
+hooks then leave out, saying how many they accepted and how many no longer occur. Each entry
+carries what its `finding` said; its `note` is yours, for why it is accepted, and sugomi says
+how many entries still have none:
+
+```json
+{ "rule": "pure", "file": "domain/a.ts", "finding": "imports service/b.ts", "note": "until the rewrite" }
+```
 
 ## Coming from archwarden
 
@@ -318,5 +381,8 @@ several required files can be created in any order. The hook never blocks by fai
 unreadable event or a broken `sugomi.json` lets the write through and says that sugomi did not
 check it. It edits only the `hooks` and `mcpServers` keys, keeps the order of the rest, and
 `sugomi hooks remove --claude-code` takes it all out again. The hooks name sugomi as the project
-runs it (`./node_modules/.bin/sugomi`, else `npx sugomi`); if the dependencies live only in a
-container, point them at a wrapper that runs sugomi there.
+runs it (`"$CLAUDE_PROJECT_DIR"/node_modules/.bin/sugomi`, else `npx sugomi`), so they work from
+any folder of the project the session is in, and the hook finds the root of the project from
+`CLAUDE_PROJECT_DIR`, else from the nearest `sugomi.json` above it. Installing again brings the
+hooks of an older install up to date. If the dependencies live only in a container, point them at
+a wrapper that runs sugomi there.

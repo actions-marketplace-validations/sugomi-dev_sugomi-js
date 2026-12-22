@@ -76,7 +76,8 @@ fn doctor_reports_what_the_config_does_not_mean() {
                 { "type": "presence", "id": "no-dir", "roots": "nowhere", "require": [] },
                 { "type": "call-obligation", "id": "calls", "roots": "pkg/*", "except": ["pkg/gone/**"], "mustCall": { "symbol": "f" } },
                 { "type": "no-passthrough", "id": "forward", "roots": "pkg/*", "except": ["pkg/one/index.ts"] },
-                { "type": "structure", "id": "shape", "roots": "pkg" }
+                { "type": "structure", "id": "shape", "roots": "pkg" },
+                { "type": "mirror", "id": "mirrors", "roots": "pkg/*", "filePattern": "^x$", "mustExist": "y", "ignoreFiles": ["pkg/gone.ts"] }
             ] }
         }"#,
         FILES,
@@ -93,8 +94,9 @@ fn doctor_reports_what_the_config_does_not_mean() {
          warning reach [except-matches-nothing] `z` matches no source file\n\
          warning no-dir [scope-matches-nothing] roots select no directory\n\
          warning calls [except-matches-nothing] `pkg/gone/**` matches no file\n\
-         warning rules [rules-without-a-reason] 8 rules have no why: fine, allow, reach, loops, \
-         no-dir, calls, forward, shape\n\
+         warning mirrors [except-matches-nothing] `pkg/gone.ts` matches no file\n\
+         warning rules [rules-without-a-reason] 9 rules have no why: fine, allow, reach, loops, \
+         no-dir, calls, forward, shape, mirrors\n\
          warning ADR-1 [decision-scope-matches-nothing] scope matches no file\n\
          warning ADR-2 [decision-kept-by-nothing] no rule keeps it, and whyNotEnforceable does \
          not say why\n\
@@ -104,7 +106,7 @@ fn doctor_reports_what_the_config_does_not_mean() {
          warning ADR-6 [decision-scope-matches-nothing] scope matches no file\n\
          error ADR-1 [unknown-refused-by] `x` is refused by `ghost`, which is no rule\n\
          error ADR-1 [unknown-supersedes] supersedes `ADR-0`, which decisions does not declare\n\
-         \n16 problems\n"
+         \n17 problems\n"
     );
 }
 
@@ -447,4 +449,45 @@ fn verify_plants_a_violation_of_each_new_kind_of_conventions() {
     run(dir.path(), &["baseline"]);
     let (_, out, _) = run(dir.path(), &["doctor"]);
     assert!(!out.contains("frozen-with-nothing-accepted"), "{out}");
+}
+
+#[test]
+fn verify_plants_in_another_folder_than_the_one_a_capture_names() {
+    // `<f>` of exceptTo is the folder of the importing file: the planted import goes to another.
+    let dir = project(
+        r#"{ "layers": {
+            "forbid": [{ "id": "islands", "from": "features/<f>", "to": "features", "exceptTo": ["features/<f>"] }],
+            "reaching": [{ "id": "far", "from": "features/<f>", "to": "features", "exceptTo": ["features/<f>"] }]
+        } }"#,
+        &[("features/cart/a.ts", ""), ("features/checkout/c.ts", "")],
+    );
+    let (code, out, err) = run(dir.path(), &["doctor", "--verify"]);
+    assert_eq!((code, err.as_str()), (0, ""));
+    assert_eq!(
+        out,
+        "✓ islands: fires on `features/cart/a.ts` importing `features/checkout/c.ts`\n\
+         ✓ far: fires on `features/cart/a.ts → sugomi-planted/middle.ts → features/checkout/c.ts`\n\
+         \n2 enforce something, 0 enforce nothing, 0 not verified\n"
+    );
+}
+
+#[test]
+fn verify_plants_a_loop_through_the_files_via_only_and_via_not_leave() {
+    let dir = project(
+        r#"{ "layers": { "cycles": [
+            { "id": "barrel", "roots": "src", "viaOnly": ["src/index.ts", "src/a.ts"], "viaNot": ["src/gen"] },
+            { "id": "lonely", "roots": "src", "viaOnly": ["src/index.ts"] },
+            { "id": "not-gen", "roots": "src/gen", "viaNot": ["src/gen"] }
+        ] } }"#,
+        &[("src/index.ts", ""), ("src/a.ts", ""), ("src/gen/g.ts", "")],
+    );
+    let (code, out, err) = run(dir.path(), &["doctor", "--verify"]);
+    assert_eq!((code, err.as_str()), (0, ""));
+    assert_eq!(
+        out,
+        "✓ barrel: fires on `src/a.ts → src/index.ts → src/a.ts`\n\
+         ? lonely: not verified: viaOnly holds no two files to plant a loop through\n\
+         ? not-gen: not verified: roots hold no folder to plant a loop in\n\
+         \n1 enforce something, 0 enforce nothing, 2 not verified\n"
+    );
 }

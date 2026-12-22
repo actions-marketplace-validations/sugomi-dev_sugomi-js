@@ -64,6 +64,7 @@ Windows x64), with no install script. The binaries are also attached to every
 |---|---|
 | [`sugomi dead`](crates/prunr/README.md) | Unused files, exports, types, enum and class members, imports and dependencies; undeclared and misplaced dependencies; circular imports. `fix` deletes what is dead, `why` explains why something is alive. |
 | [`sugomi env`](crates/envdrift/README.md) | The environment variables the code reads and `.env.example` does not document, and the ones it documents that nothing reads. |
+| [`sugomi licenses`](crates/sugomi/README.md#licenses-of-the-dependencies-sugomi-licenses) | The dependencies whose license the project forbids or does not allow, read from `node_modules`; `--list` for every dependency's license. |
 
 ### Keep the architecture
 
@@ -86,6 +87,7 @@ Windows x64), with no install script. The binaries are also attached to every
 | [`sugomi orphans`](crates/sugomi/README.md#does-this-folder-have-a-reason-to-exist-sugomi-orphans) | Who imports each folder: only its own module, only others, both, or nobody. |
 | `sugomi describe`, `scaffold` | The rules of a path that need not exist yet, and the shape a new file there must have. |
 | [`sugomi map`](crates/modmap/README.md) | The module graph as a Mermaid diagram, kept up to date in your docs. |
+| [`sugomi metrics`](crates/sugomi/README.md#how-coupled-is-each-module-sugomi-metrics) | The coupling of each file or folder: who imports it, what it imports, and how unstable it is. |
 
 ### For AI agents
 

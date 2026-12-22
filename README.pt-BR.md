@@ -64,6 +64,7 @@ sem script de instalação. Os binários também vão anexados a cada
 |---|---|
 | [`sugomi dead`](crates/prunr/README.pt-BR.md) | Arquivos, exports, tipos, membros de enum e de classe, imports e dependências sem uso; dependências não declaradas ou no lugar errado; imports circulares. O `fix` apaga o que está morto, e o `why` explica por que algo está vivo. |
 | [`sugomi env`](crates/envdrift/README.md) | As variáveis de ambiente que o código lê e o `.env.example` não documenta, e as que ele documenta e nada lê. |
+| [`sugomi licenses`](crates/sugomi/README.md#licenses-of-the-dependencies-sugomi-licenses) | As dependências cuja licença o projeto proíbe ou não permite, lidas do `node_modules`; `--list` para a licença de cada dependência. |
 
 ### Manter a arquitetura
 
@@ -86,6 +87,7 @@ sem script de instalação. Os binários também vão anexados a cada
 | [`sugomi orphans`](crates/sugomi/README.md#does-this-folder-have-a-reason-to-exist-sugomi-orphans) | Quem importa cada pasta: só o próprio módulo, só os outros, os dois, ou ninguém. |
 | `sugomi describe`, `scaffold` | As regras de um caminho que ainda não precisa existir, e a forma que um arquivo novo ali deve ter. |
 | [`sugomi map`](crates/modmap/README.md) | O grafo de módulos como diagrama Mermaid, mantido em dia na sua documentação. |
+| [`sugomi metrics`](crates/sugomi/README.md#how-coupled-is-each-module-sugomi-metrics) | O acoplamento de cada arquivo ou pasta: quem o importa, o que ele importa e quão instável ele é. |
 
 ### Para agentes de IA
 

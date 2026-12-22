@@ -37,8 +37,14 @@
     "dead": {
       "$ref": "#/$defs/Config"
     },
+    "env": {
+      "$ref": "#/$defs/Env"
+    },
     "layers": {
       "$ref": "#/$defs/Layers"
+    },
+    "licenses": {
+      "$ref": "#/$defs/Licenses"
     }
   },
   "additionalProperties": false,
@@ -326,7 +332,7 @@
           }
         }
       ],
-      "description": "One folder, file or glob, or a list of them."
+      "description": "One folder, file or glob, or a list of them. A folder written `<name>` in `from` captures\nany one folder, which the same `<name>` stands for in `to`, `exceptTo` and `only`."
     },
     "Forbid": {
       "type": "object",
@@ -618,6 +624,22 @@
         "includeTypeOnly": {
           "type": "boolean",
           "default": true
+        },
+        "viaOnly": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Only the loops whose every file is one of these are reported: `src/index.ts` for\nthe loops through a barrel.",
+          "default": []
+        },
+        "viaNot": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Only the loops with no file of these are reported: `src/generated`.",
+          "default": []
         }
       },
       "required": [
@@ -1341,6 +1363,14 @@
             "mustExist": {
               "type": "string",
               "description": "The companion, as a path from the file's folder: `notes.md`, `../index.md`."
+            },
+            "ignoreFiles": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Files that need no companion: `**/draft/**`.",
+              "default": []
             }
           },
           "required": [
@@ -1410,6 +1440,14 @@
             "mustExist": {
               "type": "string",
               "description": "The counterpart, from the root of the project: `{{group}}` or `{{case(group)}}` for a\ngroup of filePattern, `{{raw(dirname)}}` for the name of the file's folder and\n`{{raw(subpath)}}` for the folders from the rule's root down to the file."
+            },
+            "ignoreFiles": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Files that need no counterpart: `**/types.ts`.",
+              "default": []
             }
           },
           "required": [
@@ -1917,6 +1955,60 @@
         }
       },
       "description": "Directories the structure rules leave out: those whose name starts with one of `prefixes`\n(`_helpers`), and those `globs` match. Their files are still checked by the other rules."
+    },
+    "Env": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "ignore": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Variables neither missing from the example nor orphans in it: ones a tool or the\nplatform sets (`GITHUB_TOKEN`), which nobody configures. The variables of the operating\nsystem (`PATH`, `HOME`, `TMPDIR`...) and `NODE_ENV` need not be listed.",
+          "default": []
+        }
+      },
+      "description": "The configuration of `sugomi env`."
+    },
+    "Licenses": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "forbid": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Licenses no dependency may have, as SPDX ids or globs of them: `GPL-*`. Case is ignored.",
+          "default": []
+        },
+        "allow": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "description": "When given, the only licenses a dependency may have; a dependency that declares none\nbreaks it too.",
+          "default": null
+        },
+        "ignore": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Dependencies left out, by name or glob of names: `@acme/*`.",
+          "default": []
+        },
+        "includeDev": {
+          "type": "boolean",
+          "description": "Whether the devDependencies are checked too, and not only the dependencies.",
+          "default": false
+        }
+      },
+      "description": "The configuration of `sugomi licenses`."
     },
     "Decision": {
       "type": "object",

@@ -146,6 +146,15 @@ pub fn list() -> Value {
             }}),
         ),
         (
+            "licenses",
+            "The dependencies whose license the licenses section of sugomi.json forbids or does \
+             not allow, and the ones not installed; with list, every dependency and its \
+             license. Use it before you add a dependency, to see what the project accepts.",
+            json!({"type": "object", "properties": {
+                "list": {"type": "boolean", "description": "List every dependency with its license instead of checking them."},
+            }}),
+        ),
+        (
             "map",
             "The module graph of the project or of a folder, as a Mermaid flowchart: its \
              folders, and the imports between them. Use it for an overview of how code is \
@@ -153,6 +162,18 @@ pub fn list() -> Value {
             json!({"type": "object", "properties": {
                 "folder": {"type": "string", "description": "The folder to draw, from the root (default the whole project)."},
                 "depth": {"type": "integer", "minimum": 1, "description": "How many levels of folders to draw."},
+            }}),
+        ),
+        (
+            "metrics",
+            "The coupling of each module, a file or with depth a folder: Ca, the files outside \
+             it that import it; Ce, the files outside it that it imports; and its instability, \
+             Ce / (Ca + Ce). Packages do not count. Use it to find the modules that many depend \
+             on (low instability: change them with care) before you refactor across folders.",
+            json!({"type": "object", "properties": {
+                "folder": {"type": "string", "description": "Only the modules under this folder, from the root (default the whole project)."},
+                "depth": {"type": "integer", "minimum": 1, "description": "A module per folder this many levels below folder (default a module per file)."},
+                "sort": {"type": "string", "enum": ["ca", "ce", "i"], "description": "The column to sort by, largest first (default i, the instability)."},
             }}),
         ),
     ];
@@ -187,7 +208,9 @@ pub fn call(root: &Path, params: &Value) -> Result<Value, String> {
         "impact" => impact(root, arguments),
         "decisions" => decisions(root, arguments),
         "env" => env(root, arguments),
+        "licenses" => licenses(root, arguments),
         "map" => map(root, arguments),
+        "metrics" => metrics(root, arguments),
         _ => return Err(format!("no tool {name}")),
     };
     let (text, error) = match answer {
@@ -404,6 +427,14 @@ fn env(root: &Path, arguments: &Value) -> Answer {
     command(&mut |out, err| envdrift::cli::run(&args, root, false, out, err))
 }
 
+fn licenses(root: &Path, arguments: &Value) -> Answer {
+    let mut args = vec!["--json".to_string()];
+    if arguments["list"].as_bool() == Some(true) {
+        args.insert(0, "--list".to_string());
+    }
+    command(&mut |out, err| crate::licenses::run(&args, root, out, err))
+}
+
 fn map(root: &Path, arguments: &Value) -> Answer {
     let mut args = vec!["--print".to_string()];
     if let Some(folder) = arguments["folder"].as_str() {
@@ -413,6 +444,20 @@ fn map(root: &Path, arguments: &Value) -> Answer {
         args.extend(["--depth".to_string(), depth.to_string()]);
     }
     command(&mut |out, err| modmap::cli::run(&args, root, out, err))
+}
+
+fn metrics(root: &Path, arguments: &Value) -> Answer {
+    let mut args = vec!["--json".to_string()];
+    if let Some(folder) = arguments["folder"].as_str() {
+        args.push(normalize(folder));
+    }
+    if let Some(depth) = arguments["depth"].as_u64() {
+        args.extend(["--depth".to_string(), depth.to_string()]);
+    }
+    if let Some(sort) = arguments["sort"].as_str() {
+        args.extend(["--sort".to_string(), sort.to_string()]);
+    }
+    command(&mut |out, err| crate::metrics::run(&args, root, out, err))
 }
 
 /// What a command printed: its output, with JSON made compact to spare the agent's context, or

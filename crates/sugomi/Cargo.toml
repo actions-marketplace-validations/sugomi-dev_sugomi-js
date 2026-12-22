@@ -1,6 +1,6 @@
 [package]
 name = "sugomi"
-version = "0.13.1"
+version = "0.13.2"
 edition.workspace = true
 description = "Tools that read the module graph of a JavaScript or TypeScript project: which files and tests a change affects"
 license.workspace = true
@@ -11,6 +11,7 @@ publish = false
 conventions = { path = "../conventions" }
 dunce.workspace = true
 envdrift = { path = "../envdrift" }
+globset.workspace = true
 layers = { path = "../layers" }
 modmap = { path = "../modmap" }
 prunr = { path = "../prunr" }

@@ -39,8 +39,10 @@ fn help_lists_the_commands() {
         "hook",
         "hooks",
         "layers",
+        "licenses",
         "map",
         "mcp",
+        "metrics",
         "scaffold",
         "schema",
     ] {
@@ -209,7 +211,9 @@ fn schema_prints_the_published_schema_of_sugomi_json() {
             "decisions",
             "governance",
             "dead",
-            "layers"
+            "env",
+            "layers",
+            "licenses"
         ]
     );
     assert_eq!(schema["additionalProperties"], false);
