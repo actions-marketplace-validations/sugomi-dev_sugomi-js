@@ -16,7 +16,7 @@ and TypeScript do: `tsconfig` `paths`, `package.json` `imports` and `exports`, `
 | ---------- | -------------------------------------------------------------------------------- |
 | `dead`     | the files, exports, types and dependencies nothing uses ([prunr](../prunr/README.md)) |
 | `affected` | the files and tests a change reaches through the imports                         |
-| `check`    | every rule of `layers` and `conventions`, over the project or one file (`--file`, `--stdin`) |
+| `check`    | every rule of `layers` and `conventions`, over the project or one file (`--file`, `--stdin`), or again at each change (`--watch`) |
 | `describe` | the rules that apply to a path, which need not exist yet, and what each asks of it |
 | `scaffold` | the shape a new file at a path must have: its exports, its spec, its calls      |
 | `agent-guide` | every rule as a short Markdown digest for `AGENTS.md` or `CLAUDE.md` (`--json`) |
@@ -27,6 +27,7 @@ and TypeScript do: `tsconfig` `paths`, `package.json` `imports` and `exports`, `
 | `env`      | the environment variables the code reads and `.env.example` does not document ([envdrift](../envdrift/README.md)) |
 | `conventions` | the folders, files, specs, export names and calls the project's conventions ask for ([conventions](../conventions/README.md)) |
 | `decisions`| the architecture decisions of `sugomi.json`, and the rules that keep them        |
+| `diff`     | what a branch changed in the module graph since a git ref, for a pull request ([below](#what-a-branch-changed-sugomi-diff)) |
 | `explain`  | what a rule or a decision is for, what it governs and what it finds now |
 | `layers`   | the imports that go against the layers the project declares ([layers](../layers/README.md)) |
 | `licenses` | the licenses of the dependencies that the `licenses` section forbids or does not allow (`--list` for all of them) |
@@ -144,6 +145,7 @@ a wrong call says how to make the right one.
 | `map`       | for an overview of a folder: its module graph in Mermaid                        |
 | `metrics`   | before a refactor across folders: which modules many files depend on            |
 | `hotspots`  | before it changes code it does not know: where a change needs the most care     |
+| `diff`      | before it finishes a change: what the change did to the module graph since a ref |
 
 The tools only read. Each call reads the files on disk, so the answers follow the agent's own
 edits; a project of 17,000 files takes about half a second a call.
@@ -195,6 +197,30 @@ exactly what the CLI does. The functions are `check`, `impact`, `orphans`, `desc
 `run(args)` its exit code and output. Findings are no failure: a promise rejects only on a usage
 error or an invalid project, and the `Error` carries the exit code in `code`. Types ship with the
 package.
+
+## Checking as you write: `sugomi check --watch`
+
+```sh
+sugomi check --watch               # every finding once, then what each change finds or fixes
+sugomi check --watch --level error # only the errors
+```
+
+It prints the report once, then looks at the files of the project every 300 ms: those sugomi
+reads, without `node_modules` and what the ignore files leave out, `sugomi.json` included. After
+each change it checks again and prints only what changed:
+
+```text
+new: src/domain/order.ts:3 imports src/service/mail.ts (domain-is-pure)
+  why: the domain does no I/O
+fixed: warning: src/util/date.ts:1 imports moment (no-moment)
+errors: 1, warnings: 0
+```
+
+`no change` says that a check found the same. A finding that moves to another line is fixed at
+its old line and new at the next one. A `sugomi.json` that no longer parses is told, and the
+watch goes on; once `sugomi.json` is gone, it stops. `--level`, `--paths` and `--since` narrow what it shows, as in a report.
+`--watch` works for the whole project, not with `--file`, `--html`, `--as-of` or another
+format. Stop it with Ctrl-C.
 
 ## A page for a human: `sugomi check --html`
 
@@ -295,6 +321,45 @@ not parse or are no sources are left out. `--json` gives
 `{"hotspots": [{"file", "commits", "complexity", "score"}]}`. It needs git, and the hooks'
 `SessionStart` tells the agent the top five when git can tell.
 
+## What a branch changed: `sugomi diff`
+
+```sh
+sugomi diff --since main               # the imports, loops, findings and instability it changed
+sugomi diff --since main --depth 2     # between folders two levels down
+sugomi diff --since main --markdown    # for a comment on the pull request
+```
+
+Nobody reads a whole module graph, but a reviewer reads "this pull request makes `domain`
+import `service`". `sugomi diff` writes the project as it was at the git ref to a temporary
+folder. It reads both graphs the same way and reports:
+
+- the imports between files that the branch added and removed, or between folders with
+  `--depth`;
+- the import loops that are new;
+- the findings of the rules that are new: both sides are checked with `sugomi.json` as it is
+  now;
+- the modules, there before and after, whose instability (see `sugomi metrics`) went up.
+
+`--json` gives `{"since", "imports": {"added", "removed"}, "loops", "findings", "unstable"}`.
+The command reports and exits 0, or 2 on an error. As a comment on each pull request:
+
+```yaml
+on: pull_request
+permissions:
+  pull-requests: write
+jobs:
+  diff:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: npx sugomi diff --since origin/${{ github.base_ref }} --markdown > diff.md
+      - run: gh pr comment ${{ github.event.number }} --edit-last --create-if-none --body-file diff.md
+        env:
+          GH_TOKEN: ${{ github.token }}
+```
+
 ## Licenses of the dependencies: `sugomi licenses`
 
 `sugomi licenses` reads the license of each dependency of `package.json`, and of the
@@ -389,6 +454,19 @@ how many entries still have none:
 
 ```json
 { "rule": "pure", "file": "domain/a.ts", "finding": "imports service/b.ts", "note": "until the rewrite" }
+```
+
+A baseline is debt, and debt should only shrink. `sugomi baseline --ratchet <ref>` compares
+`sugomi.baseline.json` with its version at a git ref. It fails (exit 1) when the baseline
+accepts a rule and file that it did not accept there, and lists them. Otherwise it says how
+many entries were paid off and how many are left. A baseline that the ref did not have yet
+passes. In a pull request, run it against the branch the PR merges into:
+
+```yaml
+- uses: actions/checkout@v4
+  with:
+    fetch-depth: 0
+- run: npx sugomi baseline --ratchet origin/${{ github.base_ref }}
 ```
 
 ## Coming from archwarden
