@@ -267,7 +267,7 @@ fn imports(root: &Path, arguments: &Value) -> Answer {
         "file": file,
         "imports": imports,
         "packages": module.packages,
-        "unresolved": module.unresolved,
+        "unresolved": module.unresolved.keys().collect::<Vec<_>>(),
     })
     .to_string())
 }
