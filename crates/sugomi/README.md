@@ -22,7 +22,7 @@ and TypeScript do: `tsconfig` `paths`, `package.json` `imports` and `exports`, `
 | `agent-guide` | every rule as a short Markdown digest for `AGENTS.md` or `CLAUDE.md` (`--json`) |
 | `baseline` | accepts the findings of now in `sugomi.baseline.json`, so that the checks fail only on what is new |
 | `init`     | `--from archwarden`: `sugomi.json` (and the baseline) from an archwarden config   |
-| `hooks`    | `install --claude-code`: the hooks that keep the rules while an agent writes      |
+| `hooks`    | `install --claude-code` (or `--gemini`, `--codex`, `--cursor`): the hooks that keep the rules while an agent writes |
 | `doctor`   | whether `sugomi.json` means what you think (`--strict`), and whether each rule fires on a planted violation (`--verify`) |
 | `env`      | the environment variables the code reads and `.env.example` does not document ([envdrift](../envdrift/README.md)) |
 | `conventions` | the folders, files, specs, export names and calls the project's conventions ask for ([conventions](../conventions/README.md)) |
@@ -31,7 +31,7 @@ and TypeScript do: `tsconfig` `paths`, `package.json` `imports` and `exports`, `
 | `layers`   | the imports that go against the layers the project declares ([layers](../layers/README.md)) |
 | `licenses` | the licenses of the dependencies that the `licenses` section forbids or does not allow (`--list` for all of them) |
 | `map`      | the module graph as a Mermaid diagram, kept up to date in your docs ([modmap](../modmap/README.md)) |
-| `mcp`      | the commands above for an AI agent, as an MCP server                             |
+| `mcp`      | these commands as tools for an AI agent, an MCP server                           |
 | `metrics`  | the coupling of each module: who imports it, what it imports, how unstable it is ([below](#how-coupled-is-each-module-sugomi-metrics)) |
 | `schema`   | the JSON Schema of `sugomi.json`, the config file with a section per command     |
 
@@ -250,9 +250,10 @@ name. `--json` gives `{"modules": [{"module", "ca", "ce", "instability"}]}`.
 
 ## Licenses of the dependencies: `sugomi licenses`
 
-`sugomi licenses` reads the license of each dependency of `package.json` from its own
-`package.json` in `node_modules`, in the project or in a folder above it, as Node finds it. It
-reports the licenses the `licenses` section forbids or does not allow:
+`sugomi licenses` reads the license of each dependency of `package.json`, and of the
+`package.json` of each workspace, from its own `package.json` in `node_modules`, in the package
+or in a folder above it, as Node finds it. A dependency that several packages find alike is
+checked once. It reports the licenses the `licenses` section forbids or does not allow:
 
 ```json
 "licenses": {
@@ -275,9 +276,14 @@ reports the licenses the `licenses` section forbids or does not allow:
 - A dependency that is not installed is a warning.
 
 The findings are of `licenses-forbid`, `licenses-allow` and `licenses-not-installed`, on the
-package's folder (`node_modules/<name>`). They take the flags of every report (`--json`,
+package's folder (`node_modules/<name>`, or `packages/a/node_modules/<name>` for a workspace's
+own). They take the flags of every report (`--json`,
 `--github`, `--summary`, `--level`) and the baseline. `sugomi licenses --list [--json]` prints
 every dependency with its license and checks nothing.
+
+Like `sugomi env`, it is a command of its own and not part of `sugomi check`: `check` judges
+source files, one at a time when an agent writes one, and a license belongs to the dependencies
+of the project. Run both in CI.
 
 ## Governance: is every file some rule's responsibility?
 
@@ -386,3 +392,21 @@ any folder of the project the session is in, and the hook finds the root of the 
 `CLAUDE_PROJECT_DIR`, else from the nearest `sugomi.json` above it. Installing again brings the
 hooks of an older install up to date. If the dependencies live only in a container, point them at
 a wrapper that runs sugomi there.
+
+### Gemini CLI, Codex and Cursor
+
+`sugomi hooks install --gemini`, `--codex` or `--cursor` writes the same hooks, as far as each
+harness's hooks go, and its MCP server. `sugomi hook <harness>` answers each in its own words.
+
+| Harness | Hooks | What they do | MCP server |
+| ------- | ----- | ------------ | ---------- |
+| `--gemini` | `.gemini/settings.json`: `BeforeTool` (`write_file\|replace`) and `SessionStart` | refuse a write or a replace that breaks a rule; tell the rules | `mcpServers` of the same file |
+| `--codex` | `.codex/hooks.json`: `PreToolUse` (`apply_patch`), `SessionStart` and `Stop` | judge each file of a patch as the patch would leave it; tell the rules; report what the turn broke | `[mcp_servers.sugomi]` in `.codex/config.toml`, the rest of the file kept as it is |
+| `--cursor` | `.cursor/hooks.json`: `sessionStart` | tell the rules | `.cursor/mcp.json` |
+
+- Codex runs the hooks of a project once you trust them: open `/hooks` in Codex.
+- Cursor documents its `preToolUse` hook, but not what its `Write` tool receives, so sugomi
+  judges no Cursor write before it happens. Run `sugomi check` (or the `check` MCP tool) after
+  it instead.
+- The hooks find the root of the project from `GEMINI_PROJECT_DIR` (Gemini CLI), from `git
+  rev-parse --show-toplevel` (Codex), or from the root Cursor runs them in.
