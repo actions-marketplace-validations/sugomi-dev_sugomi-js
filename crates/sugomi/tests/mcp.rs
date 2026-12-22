@@ -110,6 +110,7 @@ fn initialize_agrees_on_a_version_and_teaches_the_agent_when_to_use_sugomi() {
         "licenses",
         "map",
         "metrics",
+        "hotspots",
     ] {
         assert!(
             instructions.contains(&format!("`{tool}`")),
@@ -186,7 +187,8 @@ fn every_tool_says_when_to_use_it_takes_an_object_and_only_reads() {
             "env",
             "licenses",
             "map",
-            "metrics"
+            "metrics",
+            "hotspots"
         ]
     );
     for tool in tools {
@@ -351,6 +353,50 @@ fn why_dead_env_map_and_metrics_answer_as_their_commands() {
     let (text, error) = call(dir.path(), "metrics", json!({"sort": "x"}));
     assert!(error);
     assert_eq!(text, "error: --sort takes ca, ce or i: x");
+    // Outside a repository git cannot tell what changed.
+    let (text, error) = call(dir.path(), "hotspots", json!({}));
+    assert!(error);
+    assert!(text.starts_with("error: "), "{text}");
+}
+
+#[test]
+fn hotspots_answers_as_its_command() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(root.join("src/a.js"), "if (a) {}\n").unwrap();
+    std::fs::write(root.join("b.js"), "1;\n").unwrap();
+    for args in [
+        &["init", "-q"][..],
+        &["add", "-A"],
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-qm",
+            "x",
+        ],
+    ] {
+        let status = std::process::Command::new("git")
+            .args(args)
+            .current_dir(root)
+            .status();
+        assert!(status.unwrap().success());
+    }
+    let (text, error) = call(
+        root,
+        "hotspots",
+        json!({"folder": "src", "since": "1 year ago", "top": 5}),
+    );
+    assert!(!error, "{text}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&text).unwrap(),
+        json!({"hotspots": [{"file": "src/a.js", "commits": 1, "complexity": 2, "score": 2}]})
+    );
 }
 
 #[test]
@@ -569,6 +615,40 @@ fn layers_says_an_import_past_the_public_api_of_a_module_is_not_allowed() {
             {"id": "api", "kind": "publicApi", "paths": ["features/<f>"]},
             {"id": "said", "kind": "publicApi", "paths": ["lib"], "why": "lib is a package"}
         ])
+    );
+}
+
+#[test]
+fn layers_says_an_import_a_tag_rule_refuses_is_not_allowed() {
+    let dir = tempfile::tempdir().unwrap();
+    for (path, source) in [
+        (
+            "sugomi.json",
+            r#"{ "layers": {
+                "tags": { "ui": ["type:ui"], "admin": ["scope:admin"] },
+                "tagRules": [{ "id": "ui-low", "tag": "type:ui", "onlyTags": ["type:ui"], "notTags": ["scope:admin"] }]
+            } }"#,
+        ),
+        ("ui/a.js", ""),
+        ("admin/b.js", ""),
+    ] {
+        let path = dir.path().join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, source).unwrap();
+    }
+    let verdict = answer(dir.path(), json!({"from": "ui/a.js", "to": "admin/b.js"}));
+    assert_eq!(verdict["rule"], "ui-low");
+    assert_eq!(
+        verdict["why"],
+        "imports admin/b.js, tagged scope:admin: type:ui may import only type:ui"
+    );
+    assert_eq!(
+        answer(dir.path(), json!({"from": "ui/new.js"}))["rules"],
+        json!([{"id": "ui-low", "kind": "tagRules", "paths": ["type:ui", "scope:admin"]}])
+    );
+    assert_eq!(
+        answer(dir.path(), json!({"from": "admin/new.js"}))["rules"],
+        json!([])
     );
 }
 
