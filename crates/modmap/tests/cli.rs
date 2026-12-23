@@ -443,11 +443,29 @@ fn html_is_one_page_with_the_graph_its_cycles_and_the_imports_the_layers_forbid(
     );
     assert!(html.starts_with("<!DOCTYPE html>\n"), "{html}");
     assert!(html.ends_with("</html>\n"), "{html}");
-    // One file that works offline: nothing to fetch.
+    // One file that works offline: Mermaid is in it, and the rest fetches nothing.
+    let (own, mermaid) = html
+        .split_once(r#"<script id="mermaid-lib">"#)
+        .expect("Mermaid in the page");
+    let (mermaid, rest) = mermaid.split_once("</script>").expect("its end");
+    assert!(mermaid.len() > 1_000_000, "the whole of Mermaid");
+    let own = format!("{own}{rest}");
     for fetch in ["src=", "href=", "url(", "@import", "<link", "fetch("] {
-        assert!(!html.contains(fetch), "{fetch}: {html}");
+        assert!(!own.contains(fetch), "{fetch}: {own}");
     }
     assert!(html.contains(r#"<input type="search""#), "{html}");
+    // The page one shows: the numbers of the graph, zoom, a theme and the details of a file.
+    for control in [
+        r#"id="stats""#,
+        r#"id="zoom-in""#,
+        r#"id="zoom-out""#,
+        r#"id="zoom-fit""#,
+        r#"id="theme""#,
+        r#"id="details""#,
+        r#"id="legend""#,
+    ] {
+        assert!(html.contains(control), "{control}");
+    }
     let name = |id: &serde_json::Value| {
         let nodes = data["nodes"].as_array().unwrap();
         let node = nodes.iter().find(|node| &node["id"] == id).unwrap();
@@ -525,6 +543,44 @@ fn html_is_one_page_with_the_graph_its_cycles_and_the_imports_the_layers_forbid(
     );
     assert_eq!(data["findings"][0]["node"], serde_json::Value::Null);
     assert_eq!(data["packages"][0]["name"], "lodash");
+}
+
+#[test]
+fn html_marks_only_the_import_a_finding_blames_when_two_share_a_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let write = |path: &str, text: &str| {
+        let path = dir.path().join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write(
+        "sugomi.json",
+        r#"{ "layers": { "forbid": [{ "id": "pure", "from": "src/domain", "to": "src/service" }] } }"#,
+    );
+    write("src/domain/d.ts", "import '../service/s'; import './t';");
+    write("src/domain/t.ts", "export const t = 1;");
+    write("src/service/s.ts", "export const s = 1;");
+
+    let (data, _) = page(
+        dir.path(),
+        &["--print", "src", "--files", "--format", "html"],
+    );
+    let name = |id: &serde_json::Value| {
+        let nodes = data["nodes"].as_array().unwrap();
+        let node = nodes.iter().find(|node| &node["id"] == id).unwrap();
+        node["name"].as_str().unwrap().to_string()
+    };
+    let edges: Vec<String> = (data["edges"].as_array().unwrap().iter())
+        .map(|edge| {
+            format!(
+                "{} -> {} {}",
+                name(&edge["from"]),
+                name(&edge["to"]),
+                edge["rules"]
+            )
+        })
+        .collect();
+    assert_eq!(edges, ["d.ts -> t.ts []", r#"d.ts -> s.ts ["pure"]"#]);
 }
 
 #[test]
